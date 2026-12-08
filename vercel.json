@@ -1,0 +1,6 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "npm ci --workspace services/api --workspace packages/contracts --include-workspace-root=false",
+  "buildCommand": "npm run build:vercel -w services/api"
+}

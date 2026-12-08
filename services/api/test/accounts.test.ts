@@ -143,7 +143,7 @@ describe("đăng nhập và khôi phục", () => {
     expect((await api(t, "POST", "/v1/auth/login", { identifier: u.nick, password: "Mat-khau-du-dai-1" })).status).toBe(200);
   });
 
-  it("khôi phục mật khẩu: phản hồi không lộ tài khoản; xong thì mọi phiên cũ bị thu hồi và XMPP bị ngắt", async () => {
+  it("khôi phục mật khẩu: phản hồi không lộ tài khoản; xong thì mọi phiên cũ bị thu hồi và client nhận sự kiện session.revoked", async () => {
     const u = await registerUser(t, "recoverme");
     const ghost = await api(t, "POST", "/v1/auth/recovery/start", { address: "nobody@example.test" });
     const real = await api(t, "POST", "/v1/auth/recovery/start", { address: u.address });
@@ -153,15 +153,21 @@ describe("đăng nhập và khôi phục", () => {
     expect((await api(t, "POST", "/v1/auth/recovery/complete", { recoveryId: real.body.recoveryId, otp, newPassword: "Mat-khau-moi-rat-dai" })).status).toBe(204);
     expect((await api(t, "GET", "/v1/me", undefined, u.token)).status).toBe(401);
     expect((await api(t, "POST", "/v1/auth/login", { identifier: u.nick, password: "Mat-khau-moi-rat-dai" })).status).toBe(200);
-    expect(t.xmpp.calls.some((c) => c.action === "disconnect")).toBe(true);
+    expect((await t.events(u.userId, "event")).map((e) => e.payload.type)).toContain("session.revoked");
   });
 
-  it("cấp token XMPP ngắn hạn cho phiên hợp lệ", async () => {
-    const u = await registerUser(t, "xmppuser");
-    const r = await api(t, "POST", "/v1/xmpp/token", {}, u.token);
+  it("cấp phiên Realtime (Supabase Auth) gắn với phiên app; thiếu phiên → 401", async () => {
+    const u = await registerUser(t, "rtuser");
+    expect((await api(t, "POST", "/v1/realtime/session", {})).status).toBe(401);
+    const r = await api(t, "POST", "/v1/realtime/session", {}, u.token);
     expect(r.status).toBe(200);
-    expect(r.body.jid).toMatch(/^u[0-9a-f]{32}@/);
-    expect(r.body.token).toMatch(/^\d+\.[0-9a-f]{64}$/);
+    expect(r.body).toMatchObject({ url: process.env.YC_SUPABASE_URL, publishableKey: process.env.YC_SUPABASE_PUBLISHABLE_KEY, userId: u.userId });
+    const claims = JSON.parse(Buffer.from(r.body.accessToken.split(".")[1], "base64url").toString());
+    expect(claims).toMatchObject({ sub: u.userId, role: "authenticated" });
+    const map = (await t.deps.db.query("SELECT user_id FROM app.sb_sessions WHERE sb_session_id=$1", [claims.session_id])).rows;
+    expect(map).toEqual([{ user_id: u.userId }]);
+    // Phiên thứ hai cho cùng user dùng lại user Auth (không lỗi "email đã tồn tại").
+    expect((await api(t, "POST", "/v1/realtime/session", {}, u.token)).status).toBe(200);
   });
 });
 

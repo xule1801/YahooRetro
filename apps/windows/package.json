@@ -59,7 +59,7 @@
     "playwright-core": "^1.65.1"
   },
   "dependencies": {
-    "@xmpp/client": "^0.14.0",
+    "@supabase/supabase-js": "^2.120.0",
     "@yc/contracts": "1.0.0"
   },
   "author": "Nhóm dự án Zahu!Messenger",

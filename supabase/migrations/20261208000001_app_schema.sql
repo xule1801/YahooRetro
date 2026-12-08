@@ -1,4 +1,9 @@
--- Schema app — YahooChat MVP. Mọi mốc thời gian là timestamptz (UTC) do API gán.
+-- Schema app — Zahu!Messenger trên Supabase. Chuyển từ services/api/src/migrations/001_init.sql (bỏ xmpp_outbox của Prosody).
+-- Mọi mốc thời gian nghiệp vụ là timestamptz (UTC). Schema app KHÔNG được PostgREST công khai; client chỉ gọi các hàm RPC ở public (xem migration sau).
+CREATE SCHEMA IF NOT EXISTS app;
+REVOKE ALL ON SCHEMA app FROM PUBLIC;
+ALTER DEFAULT PRIVILEGES IN SCHEMA app REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
+
 CREATE TABLE app.users (
   id uuid PRIMARY KEY,
   nick text NOT NULL,
@@ -123,15 +128,6 @@ CREATE TABLE app.idempotency (
   PRIMARY KEY (user_id, key)
 );
 
--- Lệnh tới Prosody ghi trong cùng giao dịch, gửi sau commit, retry tới khi thành công.
-CREATE TABLE app.xmpp_outbox (
-  id bigserial PRIMARY KEY,
-  action text NOT NULL, attrs jsonb NOT NULL,
-  attempts int NOT NULL DEFAULT 0, last_error text,
-  created_at timestamptz NOT NULL, done_at timestamptz
-);
-CREATE INDEX xmpp_outbox_pending ON app.xmpp_outbox(id) WHERE done_at IS NULL;
-
 -- Chỉ dùng khi YC_SMS_PROVIDER=fake (môi trường thử).
 CREATE TABLE app.fake_sms_outbox (id bigserial PRIMARY KEY, phone text NOT NULL, body text NOT NULL, created_at timestamptz NOT NULL);
 
@@ -139,3 +135,50 @@ CREATE TABLE app.job_runs (
   id bigserial PRIMARY KEY, job text NOT NULL, ran_at timestamptz NOT NULL,
   ok boolean NOT NULL, deleted bigint NOT NULL DEFAULT 0, error text
 );
+
+-- Tham số vận hành đọc được từ SQL (job xóa, RPC lịch sử). Đổi bằng: UPDATE app.settings SET value='..' WHERE key='..'.
+CREATE TABLE app.settings (key text PRIMARY KEY, value text NOT NULL);
+INSERT INTO app.settings(key, value) VALUES
+  ('message_ttl_days', '30'),        -- tin nhắn tự xóa sau 30 ngày (Defaults.MESSAGE_TTL_DAYS)
+  ('presence_timeout_sec', '60'),    -- quá 60 giây không có nhịp tim → coi như offline (Defaults.PRESENCE_TIMEOUT_SEC)
+  ('message_max_chars', '4000');
+
+-- Tin nhắn 1-1 (thay MAM của Prosody). (sender_id, origin_id) duy nhất = khóa chống trùng khi client gửi lại.
+CREATE TABLE app.messages (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  sender_id uuid NOT NULL REFERENCES app.users(id) ON DELETE CASCADE,
+  recipient_id uuid NOT NULL REFERENCES app.users(id) ON DELETE CASCADE,
+  origin_id text NOT NULL CHECK (char_length(origin_id) BETWEEN 1 AND 64),
+  body text NOT NULL CHECK (char_length(body) BETWEEN 1 AND 4000),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  delivered_at timestamptz,
+  CHECK (sender_id <> recipient_id),
+  UNIQUE (sender_id, origin_id)
+);
+CREATE INDEX messages_recipient ON app.messages(recipient_id, created_at);
+CREATE INDEX messages_sender ON app.messages(sender_id, created_at);
+CREATE INDEX messages_created ON app.messages(created_at);
+
+-- Nhịp tim hiện diện (client gửi ~25 giây/lần). Chỉ dùng để quyết định Buzz có giao được không;
+-- hiển thị Online/Bận/Vắng cho bạn bè đi qua Supabase Realtime Presence.
+CREATE TABLE app.presence (
+  user_id uuid PRIMARY KEY REFERENCES app.users(id) ON DELETE CASCADE,
+  mode text NOT NULL CHECK (mode IN ('online','busy','away','invisible','offline')),
+  seen_at timestamptz NOT NULL
+);
+
+-- Phiên Supabase Auth (dùng cho Realtime/RPC) ↔ phiên của app. Thu hồi phiên app thì phiên Supabase tương ứng hết quyền ngay.
+CREATE TABLE app.sb_sessions (
+  sb_session_id uuid PRIMARY KEY,
+  app_session_id uuid NOT NULL REFERENCES app.sessions(id) ON DELETE CASCADE,
+  user_id uuid NOT NULL REFERENCES app.users(id) ON DELETE CASCADE,
+  created_at timestamptz NOT NULL
+);
+CREATE INDEX sb_sessions_app ON app.sb_sessions(app_session_id);
+
+-- Phòng thủ chiều sâu: bật RLS, không có policy → các role anon/authenticated không đọc được bảng nào kể cả khi lỡ cấp quyền.
+DO $$ DECLARE t text; BEGIN
+  FOR t IN SELECT tablename FROM pg_tables WHERE schemaname = 'app' LOOP
+    EXECUTE format('ALTER TABLE app.%I ENABLE ROW LEVEL SECURITY', t);
+  END LOOP;
+END $$;

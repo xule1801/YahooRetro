@@ -1,30 +1,29 @@
 // Logic thuần của client (không phụ thuộc Electron/DOM) — test bằng node --test.
 
-/** "u0193a1b2...@localhost" → UUID có gạch. */
-export function jidToUserId(jid) {
-  const local = String(jid).split("@")[0];
-  if (!/^u[0-9a-f]{32}$/.test(local)) return null;
-  const h = local.slice(1);
-  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+/** Trạng thái hiển thị hợp lệ của mình. Ẩn = không phát hiện diện (bạn bè thấy Offline) nhưng vẫn nhận tin. */
+export const MODES = ["online", "busy", "away", "invisible"];
+const RANK = { online: 3, busy: 2, away: 1 };
+
+/** Trạng thái của mình → dữ liệu track lên kênh presence (Supabase Realtime). null = Ẩn (không track). */
+export function presenceForMode(mode, statusText = "") {
+  if (!MODES.includes(mode)) throw new Error("mode không hợp lệ: " + mode);
+  if (mode === "invisible") return null;
+  return { mode, status: String(statusText ?? "").slice(0, 140) };
 }
 
-/** Presence XMPP → trạng thái hiển thị. Ẩn của người khác luôn trông như offline (server không gửi gì). */
-export function presenceMode(type, show) {
-  if (type === "unavailable" || type === "error") return "offline";
-  if (show === "dnd") return "busy";
-  if (show === "away" || show === "xa") return "away";
-  return "online";
-}
-
-/** Trạng thái của mình → stanza presence cần gửi. null = Ẩn (không broadcast). */
-export function presenceForMode(mode) {
-  switch (mode) {
-    case "online": return { show: null };
-    case "busy": return { show: "dnd" };
-    case "away": return { show: "away" };
-    case "invisible": return null;
-    default: throw new Error("mode không hợp lệ: " + mode);
+/**
+ * Danh sách bản ghi presence của MỘT người bạn (mỗi máy đang mở là một bản ghi) → trạng thái hiển thị.
+ * Không có bản ghi = Offline (kể cả khi người đó Ẩn). Nhiều máy: lấy trạng thái "sẵn sàng" nhất.
+ * Dữ liệu từ máy khác không được tin: chỉ nhận mode hợp lệ, cắt status 140 ký tự.
+ */
+export function presenceFromMetas(metas) {
+  let best = null;
+  for (const m of metas ?? []) {
+    if (!m || !RANK[m.mode]) continue;
+    if (!best || RANK[m.mode] > RANK[best.mode]) best = m;
   }
+  if (!best) return { mode: "offline", statusText: "" };
+  return { mode: best.mode, statusText: typeof best.status === "string" ? best.status.slice(0, 140) : "" };
 }
 
 export const PRESENCE_LABEL = { online: "Online", busy: "Bận", away: "Vắng mặt", invisible: "Ẩn", offline: "Offline" };
@@ -119,8 +118,8 @@ export function mergeSettings(saved, env, defaults = {}) {
 mergeSettings.persistable = (s) => Object.fromEntries(SAVED_KEYS.filter((k) => k in s).map((k) => [k, s[k]]));
 
 /**
- * Chặn kết nối không mã hóa. HTTP chỉ chấp nhận tới máy local. XMPP luôn phải là TLS trực tiếp (xmpps://):
- * STARTTLS (xmpp://) có thể bị kẻ tấn công ở giữa gỡ bỏ khiến token gửi dạng rõ. Chế độ dev được phép bỏ qua.
+ * Chặn kết nối không mã hóa: API (Vercel) và Supabase phải là https:// (Realtime dùng wss://).
+ * HTTP chỉ chấp nhận tới máy local (Supabase local khi phát triển/test). Chế độ dev được phép bỏ qua.
  */
 export function assertSecureEndpoint(url, insecureDev) {
   const u = new URL(url);
@@ -130,7 +129,7 @@ export function assertSecureEndpoint(url, insecureDev) {
     if (!local) throw new Error(`Chế độ bỏ kiểm tra chứng chỉ (YC_DEV_INSECURE_TLS) chỉ dùng cho máy chủ trên chính máy này, không dùng với ${u.host}.`);
     return;
   }
-  if (u.protocol === "https:" || u.protocol === "xmpps:" || u.protocol === "wss:") return;
+  if (u.protocol === "https:" || u.protocol === "wss:") return;
   if (u.protocol === "http:" && local) return;
-  throw new Error(`Từ chối kết nối không mã hóa tới ${u.protocol}//${u.host}. Máy chủ phải dùng https:// và xmpps://.`);
+  throw new Error(`Từ chối kết nối không mã hóa tới ${u.protocol}//${u.host}. Máy chủ phải dùng https://.`);
 }

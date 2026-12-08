@@ -1,15 +1,16 @@
-// Tiện ích test E2E: chạy API thật trên cổng riêng, đọc OTP từ Mailpit (email) và CLI sms-outbox (SMS giả lập).
+// Tiện ích test E2E: chạy API thật trên cổng riêng (nối Supabase local), đọc OTP từ Mailpit của Supabase (email)
+// và CLI sms-outbox (SMS giả lập).
 import { spawn, execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const API_DIR = resolve(ROOT, "services/api");
-// Test E2E chạy trên BỘ MÁY CHỦ RIÊNG (infra/.env.test) — không đụng môi trường dùng thử.
-const ENV_FILE = "--env-file=../../infra/.env.test";
-process.loadEnvFile(resolve(ROOT, "infra/.env.test"));
-if (process.env.YC_TEST_STACK !== "1") throw new Error("Từ chối chạy test: không phải bộ máy chủ test");
-const MAILPIT = `http://127.0.0.1:${process.env.YC_MAILPIT_HTTP_PORT}`;
+// Test E2E chạy trên Supabase LOCAL (.env.test, `npx supabase start`) — không đụng Supabase cloud.
+const ENV_FILE = "--env-file=../../.env.test";
+process.loadEnvFile(resolve(ROOT, ".env.test"));
+if (process.env.YC_TEST_STACK !== "1") throw new Error("Từ chối chạy test: không phải môi trường test");
+const MAILPIT = process.env.YC_MAILPIT_URL ?? "http://127.0.0.1:54324";
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export async function startApi(port = 18080) {

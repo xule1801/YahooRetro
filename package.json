@@ -7,18 +7,22 @@
     "apps/windows"
   ],
   "scripts": {
-    "infra:up": "docker compose -f infra/docker-compose.yml --env-file infra/.env up -d",
-    "infra:down": "docker compose -f infra/docker-compose.yml --env-file infra/.env down",
-    "db:migrate": "npm run migrate -w services/api",
+    "supabase:start": "npx --yes supabase@3.5.0 start",
+    "supabase:stop": "npx --yes supabase@3.5.0 stop",
+    "db:reset": "npx --yes supabase@3.5.0 db reset",
+    "db:push": "npx --yes supabase@3.5.0 db push --remote",
     "api": "npm run start -w services/api",
     "cli": "npm run cli -w services/api --",
+    "cli:prod": "npm run cli:prod -w services/api --",
+    "build:vercel": "npm run build:vercel -w services/api",
     "test": "npm test -w packages/contracts -w services/api -w apps/windows",
+    "test:e2e": "npm run test:e2e -w apps/windows",
+    "test:ui": "npm run test:ui -w apps/windows",
     "typecheck": "npm run typecheck -w services/api",
     "client": "npm start -w apps/windows",
     "client:dist": "npm run dist -w apps/windows",
     "load": "node tests/load/load.mjs",
-    "test:infra:up": "docker compose -p yahoochat-test -f infra/docker-compose.yml --env-file infra/.env.test up -d",
-    "test:infra:down": "docker compose -p yahoochat-test -f infra/docker-compose.yml --env-file infra/.env.test down"
+    "smoke": "node tests/deploy/smoke.mjs"
   },
   "engines": {
     "node": ">=24"

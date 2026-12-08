@@ -1,4 +1,4 @@
-// E2E hai client (ChatCore — đúng logic chạy trong ứng dụng Windows) với API + Prosody + PostgreSQL + Mailpit thật.
+// E2E hai client (ChatCore — đúng logic chạy trong ứng dụng Windows) với API + Supabase (Postgres, Auth, Realtime) + Mailpit thật.
 // Kế hoạch Tác vụ 6: đăng ký bằng mời → kết bạn → nhóm → trạng thái → chat offline → Buzz online → Ẩn → đổi nick → lịch sử.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
@@ -13,6 +13,7 @@ before(async () => {
   api = await startApi();
   A = new ChatCore({ apiBase: api.base, insecureTls: true });
   B = new ChatCore({ apiBase: api.base, insecureTls: true });
+  if (process.env.YC_DEBUG) for (const [n, c] of [["A", A], ["B", B]]) { c.on("warn", (w) => console.log(n, "warn", w)); c.on("connection", (s) => console.log(n, "conn", JSON.stringify(s))); c.on("presence", (p) => console.log(n, "sees", p.mode)); }
 });
 after(async () => { await A?.disconnect(); await B?.disconnect(); api?.stop(); });
 

@@ -7,10 +7,6 @@ export function safeEqualHex(a: string, b: string) {
   const ba = Buffer.from(a, "hex"), bb = Buffer.from(b, "hex");
   return ba.length === bb.length && ba.length > 0 && timingSafeEqual(ba, bb);
 }
-/** Token XMPP: "<exp>.<hmac_sha256(secret, localpart.exp)>" — kiểm tra bởi infra/prosody/plugins/mod_auth_appsvc.lua */
-export function xmppToken(secret: string, localpart: string, expUnix: number) {
-  return `${expUnix}.${hmac(secret, `${localpart}.${expUnix}`)}`;
-}
 /** Mã mời dễ đọc: 12 ký tự (bỏ 0/O/1/I), nhóm 4. */
 export function inviteCode() {
   const alphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";

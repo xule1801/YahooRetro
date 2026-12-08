@@ -35,6 +35,26 @@ Ngày 2026-11-19. Người viết mã cũng là người rà soát, nên dễ c�
 | Prosody 13.0 dùng image nightly | Trung bình | Phải ghim một bản phát hành 13.0.x theo digest trước khi lên môi trường thật |
 | Tài khoản bị khóa vẫn có thể nằm trong roster của người khác | Thấp | Họ thấy tài khoản đó offline. Tài khoản bị khóa không xin được token XMPP mới (vẫn còn token hợp lệ tối đa 5 phút, nhưng phiên đã bị ngắt) |
 
+## Nhánh `vercel-host` (Vercel + Supabase), 2026-12-08
+
+Trên nhánh này, các dòng nói về Prosody/XMPP ở trên **không còn áp dụng**. Thay vào đó:
+
+| Lĩnh vực | Biện pháp (có test tích hợp trong `services/api/test/realtime.int.test.ts`) |
+|---|---|
+| Đường truyền | Client chỉ chấp nhận `https`/`wss` tới máy không phải localhost. Vercel và Supabase bắt buộc TLS |
+| Dữ liệu | Schema `app` bị `REVOKE` khỏi `anon`/`authenticated` và bật RLS trên mọi bảng. Client chỉ gọi được 4 RPC `yc_*` (`SECURITY DEFINER`, `search_path` cố định); hàm nào cũng tự kiểm tra phiên app và quan hệ bạn bè |
+| Realtime | Mọi kênh đều private. RLS trên `realtime.messages` qua `app.can_access_topic`: chỉ chủ nhân nghe được `user:<id>`, và client **không phát được** lên kênh này (chỉ server phát qua `app.notify`). `presence:<id>`: chủ nhân track, chỉ bạn bè nghe được |
+| Phiên | `app.uid()` đối chiếu `session_id` của JWT với `app.sb_sessions`, kiểm tra phiên app chưa thu hồi, chưa hết hạn và user chưa bị khóa, nên thu hồi phiên có hiệu lực ngay với RPC và lần vào kênh mới. Đăng ký tự do ở Supabase Auth phải **tắt** |
+| Bí mật | Khóa secret Supabase chỉ ở biến môi trường Vercel và `.env.production` (gitignore); client chỉ nhận khóa publishable |
+
+| Rủi ro mới | Mức | Ghi chú / đề xuất |
+|---|---|---|
+| Kênh Realtime đã mở có thể còn nghe được tới khoảng 10 phút sau khi thu hồi phiên (thời hạn JWT), nếu client bị sửa để không tự rời kênh | Thấp | Client chính thức tự ngắt khi nhận `SESSION_REVOKED`. Có thể giảm `jwt_expiry` |
+| Status 140 ký tự chỉ được cắt ở client (Presence do client tự track) | Thấp | Client sửa đổi có thể gửi status dài hơn tới bạn bè; người nhận cũng cắt lại 140 khi hiển thị |
+| Không đặt `YC_DATABASE_CA_CERT` → TLS tới DB không kiểm chứng chứng chỉ | Trung bình | Nên tải CA của Supabase và đặt biến này (deploy §4) |
+| Phụ thuộc vào nhà cung cấp (Supabase, Vercel) và giới hạn gói Free; project tự tạm dừng sau 7 ngày không hoạt động | Trung bình | Theo dõi `/healthz`, tự sao lưu hằng tuần |
+| Rate limit theo IP dựa trên `x-forwarded-for` do Vercel đặt (`trustProxy` khi `VERCEL=1`) | Thấp | Đúng trên Vercel. Không đặt `VERCEL=1` ở môi trường khác |
+
 ## Rà soát 2026-11-20: kẻ gian có lợi dụng app để xâm nhập máy tính được không?
 
 Phương pháp: rà mã tĩnh theo danh sách kiểm tra bảo mật chính thức của Electron, cộng các **bài test tấn công chạy trên app thật**: `apps/windows/test/security.e2e.test.js` (bản dev) và `apps/windows/test/fuses.test.js` (exe đã đóng gói). Công cụ quét bên ngoài (Electronegativity) **không chạy được** vì môi trường của agent chặn tải công cụ bên thứ ba.

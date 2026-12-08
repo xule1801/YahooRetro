@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { tokenizeSmileys, Smileys, userLocalpart, normalizeNick, NICK_PATTERN } from "../index.js";
+import { tokenizeSmileys, Smileys, normalizeNick, NICK_PATTERN } from "../index.js";
 
 const allCodes = Smileys.flatMap((s) => [s.code, ...(s.aliases ?? [])]);
 
@@ -30,8 +30,7 @@ test("mã bắt đầu bằng chữ/số không bị nhận nhầm khi dính li�
   assert.deepEqual(ids("X( I-) 8->"), ["angry", "sleepy", "daydream"]);
   assert.deepEqual(ids("chán X("), ["angry"]);
 });
-test("localpart và nick", () => {
-  assert.equal(userLocalpart("0193A1B2-0000-7000-8000-00000000000A"), "u0193a1b200007000800000000000000a");
+test("nick", () => {
   assert.equal(normalizeNick("Chi_En"), "chi_en");
   assert.ok(NICK_PATTERN.test("abc") && !NICK_PATTERN.test("ab") && !NICK_PATTERN.test("a".repeat(33)) && !NICK_PATTERN.test("tên"));
 });
