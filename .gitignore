@@ -10,3 +10,7 @@ apps/windows/test-results/
 infra/.env.test
 infra/prod/.env
 infra/prod/certs/
+.env.local
+.env.test
+.env.production
+.vercel/

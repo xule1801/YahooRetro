@@ -33,26 +33,13 @@ export const Defaults = Object.freeze({
   OTP_SEND_PER_HOUR: 5,
   LOGIN_MAX_FAILS_PER_15MIN: 10,
   SESSION_TTL_DAYS: 30,
-  XMPP_TOKEN_TTL_SEC: 300,
-  PRESENCE_TIMEOUT_SEC: 60,
+  PRESENCE_TIMEOUT_SEC: 60, // Buzz: quá 60 giây không có nhịp tim → coi như offline (app.settings)
   PURGE_INTERVAL_MIN: 15,
 });
 
 export const NICK_PATTERN = /^[A-Za-z0-9_]{3,32}$/;
 
 export const PresenceMode = Object.freeze({ ONLINE: "online", BUSY: "busy", AWAY: "away", INVISIBLE: "invisible" });
-
-export const Xmlns = Object.freeze({
-  APPSVC: "urn:yahoochat:appsvc",
-  EVENT: "urn:yahoochat:event",
-  ACK: "urn:yahoochat:ack",
-  BUZZ: "urn:yahoochat:buzz",
-  ATTENTION: "urn:xmpp:attention:0",
-  MAM: "urn:xmpp:mam:2",
-  SID: "urn:xmpp:sid:0",
-  RECEIPTS: "urn:xmpp:receipts",
-  SMILEY: "urn:yahoochat:smiley",
-});
 
 export const EventType = Object.freeze({
   FRIEND_REQUEST: "friend.request",
@@ -151,5 +138,3 @@ export function tokenizeSmileys(text) {
 /** Chuẩn hóa nick để so sánh không phân biệt hoa/thường. */
 export const normalizeNick = (nick) => String(nick).toLowerCase();
 
-/** userId (UUID) → localpart XMPP. */
-export const userLocalpart = (userId) => "u" + String(userId).replace(/-/g, "").toLowerCase();

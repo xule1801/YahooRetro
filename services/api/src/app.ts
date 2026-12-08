@@ -5,13 +5,13 @@ import type { Db } from "./db.ts";
 import type { Clock } from "./clock.ts";
 import type { Config } from "./config.ts";
 import type { OtpSender } from "./otp.ts";
-import type { XmppCommander } from "./xmpp-appsvc.ts";
+import type { SupabaseAuth } from "./supabase-auth.ts";
 import { AppError } from "./errors.ts";
 import { accountRoutes } from "./modules/accounts.ts";
 import { socialRoutes } from "./modules/social.ts";
 
 export interface Deps {
-  db: Db; clock: Clock; config: Config; otp: OtpSender; xmpp: XmppCommander;
+  db: Db; clock: Clock; config: Config; otp: OtpSender; sbAuth: SupabaseAuth;
   logStream?: Writable;
 }
 
@@ -24,7 +24,7 @@ export async function buildApp(deps: Deps) {
       redact: { paths: ["req.headers.authorization", "req.headers.cookie", "req.headers[\"idempotency-key\"]"], censor: "[redacted]" },
     },
     bodyLimit: 64 * 1024,
-    trustProxy: process.env.YC_TRUST_PROXY === "1",
+    trustProxy: process.env.YC_TRUST_PROXY === "1" || process.env.VERCEL === "1", // Vercel đặt x-forwarded-for
   });
 
   app.setErrorHandler((err, req, reply) => {
@@ -47,8 +47,7 @@ export async function buildApp(deps: Deps) {
   app.get("/healthz", async () => {
     await deps.db.query("SELECT 1");
     const last = (await deps.db.query("SELECT ran_at, ok FROM app.job_runs WHERE job='purge' ORDER BY id DESC LIMIT 1")).rows[0];
-    const pending = (await deps.db.query("SELECT count(*)::int AS n FROM app.xmpp_outbox WHERE done_at IS NULL")).rows[0].n;
-    return { ok: true, lastPurge: last ?? null, xmppOutboxPending: pending };
+    return { ok: true, lastPurge: last ?? null };
   });
 
   accountRoutes(app, deps);

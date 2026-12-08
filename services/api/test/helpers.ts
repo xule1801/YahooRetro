@@ -5,21 +5,20 @@ import { loadConfig } from "../src/config.ts";
 import { createPool } from "../src/db.ts";
 import { FakeClock } from "../src/clock.ts";
 import { createInvite } from "../src/modules/invites.ts";
-import { migrate } from "../src/migrate.ts";
-import type { XmppCommander } from "../src/xmpp-appsvc.ts";
+import { createSupabaseAuth } from "../src/supabase-auth.ts";
 
-export const ownerUrl = () =>
-  `postgres://yc_owner:${encodeURIComponent(process.env.YC_PG_OWNER_PASSWORD!)}@127.0.0.1:${process.env.YC_PG_PORT ?? 5433}/yahoochat`;
+export const dbUrl = () => process.env.YC_DATABASE_URL!;
 
+/** XÓA SẠCH dữ liệu app + user Supabase Auth ẩn + hàng đợi realtime. Chỉ chạy trên Supabase local của test. */
 export async function resetDb() {
-  // Chốt chặn: lệnh này XÓA SẠCH dữ liệu — chỉ được chạy trên bộ máy chủ test.
-  if (process.env.YC_TEST_STACK !== "1" || process.env.YC_PG_PORT === "5433") throw new Error("resetDb bị chặn: không phải database test");
-  const c = new pg.Client({ connectionString: ownerUrl() });
+  const u = new URL(dbUrl());
+  if (process.env.YC_TEST_STACK !== "1" || !["127.0.0.1", "localhost"].includes(u.hostname)) throw new Error("resetDb bị chặn: không phải database test");
+  const c = new pg.Client({ connectionString: dbUrl() });
   await c.connect();
-  const { rows } = await c.query(`SELECT tablename FROM pg_tables WHERE schemaname='app' AND tablename <> 'schema_migrations'`);
+  const { rows } = await c.query(`SELECT tablename FROM pg_tables WHERE schemaname='app' AND tablename <> 'settings'`);
   if (rows.length) await c.query(`TRUNCATE ${rows.map((r) => `app."${r.tablename}"`).join(",")} CASCADE`);
-  await c.query(`DELETE FROM public.prosodyarchive`).catch(() => {});
-  await c.query(`DELETE FROM public.prosody WHERE store IN ('roster','account_roles')`).catch(() => {});
+  await c.query(`DELETE FROM auth.users WHERE email LIKE '%@' || $1`, [process.env.YC_SUPABASE_AUTH_EMAIL_DOMAIN ?? "users.zahu.invalid"]);
+  await c.query(`DELETE FROM realtime.messages`);
   await c.end();
 }
 
@@ -33,33 +32,31 @@ export class CaptureOtp {
   }
 }
 
-/** Fake Prosody: ghi lệnh, trả về "delivered" theo bảng online. */
-export class FakeXmpp implements XmppCommander {
-  calls: Array<{ action: string; attrs: Record<string, string>; text?: string }> = [];
-  online = new Set<string>();
-  fail = false;
-  async command(action: string, attrs: Record<string, string>, text?: string) {
-    if (this.fail) throw new Error("xmpp down");
-    this.calls.push({ action, attrs, text });
-    if (action === "buzz") return { count: this.online.has(attrs.to) ? 1 : 0 };
-    return { count: 0 };
-  }
-}
-
 export async function makeTestApp(overrides: Partial<Deps> = {}) {
   const config = loadConfig();
   const db = createPool(config.databaseUrl);
-  await migrate(db).catch(() => {});
   const logs: string[] = [];
   const logStream = new Writable({ write(chunk, _e, cb) { logs.push(chunk.toString()); cb(); } });
   const deps: Deps = {
     db, config, clock: new FakeClock(Date.UTC(2026, 10, 1, 8, 0, 0)),
-    otp: new CaptureOtp(), xmpp: new FakeXmpp(), logStream, ...overrides,
+    otp: new CaptureOtp(), sbAuth: createSupabaseAuth(config.supabase), logStream, ...overrides,
   };
   const app = await buildApp(deps);
   return {
     app, deps, logs,
-    clock: deps.clock as FakeClock, otp: deps.otp as CaptureOtp, xmpp: deps.xmpp as FakeXmpp,
+    clock: deps.clock as FakeClock, otp: deps.otp as CaptureOtp,
+    /** Sự kiện realtime đã phát tới kênh user:<userId> (đọc thẳng bảng realtime.messages). */
+    async events(userId: string, event?: string) {
+      const { rows } = await db.query(
+        `SELECT event, payload FROM realtime.messages WHERE topic=$1 AND extension='broadcast' ${event ? "AND event=$2" : ""} ORDER BY inserted_at, id`,
+        event ? [`user:${userId}`, event] : [`user:${userId}`]);
+      return rows as Array<{ event: string; payload: Record<string, unknown> }>;
+    },
+    /** Giả lập nhịp tim hiện diện của client (yc_heartbeat). */
+    async setPresence(userId: string, mode: "online" | "busy" | "away" | "invisible" | "offline", agoSec = 0) {
+      await db.query(`INSERT INTO app.presence(user_id, mode, seen_at) VALUES ($1,$2, now() - make_interval(secs => $3))
+        ON CONFLICT (user_id) DO UPDATE SET mode=EXCLUDED.mode, seen_at=EXCLUDED.seen_at`, [userId, mode, agoSec]);
+    },
     async close() { await app.close(); await db.end(); },
   };
 }

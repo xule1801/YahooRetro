@@ -1,5 +1,7 @@
 # Kết quả kiểm thử — 2026-11-19
 
+> **Nhánh `vercel-host` (2026-12-08):** Báo cáo bên dưới là của kiến trúc Prosody. Ở nhánh này, `xmpp.int.test.ts` được thay bằng `realtime.int.test.ts` (9 test Realtime/RLS trên Supabase local). Kết quả mới nhất ghi ở [progress.md](../progress.md#nhánh-vercel-host--chuyển-sang-vercel--supabase-2026-12-08).
+
 **Môi trường:** Windows 11 (10.0.26100), i7-13650HX 20 luồng, 16 GB RAM, Docker Desktop 29.7.2, Node 24.15.0, Electron 43.8.12, PostgreSQL 17 (alpine), Prosody 13.0 nightly build 103. Toàn bộ là dữ liệu giả và chạy cục bộ.
 
 Mọi số liệu dưới đây là **kết quả của lần chạy cuối, sau tất cả bản sửa**. Chỗ nào chưa chạy được thì ghi rõ.

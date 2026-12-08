@@ -1,22 +1,19 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { jidToUserId, presenceMode, presenceForMode, decideBuzzEffect, MessageStore } from "../core/model.js";
+import { presenceForMode, presenceFromMetas, decideBuzzEffect, MessageStore } from "../core/model.js";
 
 const S = { buzzVibrate: true, buzzSound: true, reduceMotion: false };
 const now = 1_000_000;
 
-test("jidToUserId đảo ngược userLocalpart", () => {
-  assert.equal(jidToUserId("u0193a1b200007000800000000000000a@localhost/res"), "0193a1b2-0000-7000-8000-00000000000a");
-  assert.equal(jidToUserId("appsvc@localhost"), null);
-});
-
-test("ánh xạ presence", () => {
-  assert.equal(presenceMode(undefined, null), "online");
-  assert.equal(presenceMode(undefined, "dnd"), "busy");
-  assert.equal(presenceMode(undefined, "xa"), "away");
-  assert.equal(presenceMode("unavailable", null), "offline");
+test("hiện diện: Ẩn không track; dữ liệu từ máy bạn bè được lọc (mode hợp lệ, status ≤140); nhiều máy lấy trạng thái sẵn sàng nhất", () => {
   assert.equal(presenceForMode("invisible"), null);
-  assert.deepEqual(presenceForMode("busy"), { show: "dnd" });
+  assert.deepEqual(presenceForMode("busy", "Đang họp"), { mode: "busy", status: "Đang họp" });
+  assert.equal(presenceForMode("online", "x".repeat(200)).status.length, 140);
+  assert.throws(() => presenceForMode("offline"));
+  assert.deepEqual(presenceFromMetas([]), { mode: "offline", statusText: "" });
+  assert.deepEqual(presenceFromMetas([{ mode: "away", status: "a" }, { mode: "busy", status: "b" }]), { mode: "busy", statusText: "b" });
+  assert.deepEqual(presenceFromMetas([{ mode: "admin" }, { mode: "online", status: 5 }]), { mode: "online", statusText: "" });
+  assert.equal(presenceFromMetas([{ mode: "online", status: "y".repeat(500) }]).statusText.length, 140);
 });
 
 test("Buzz: cửa sổ đang hiện → rung một lần, không thông báo", () => {
@@ -96,13 +93,12 @@ test("cài đặt: insecureTls chỉ lấy từ biến môi trường, không ba
 
 test("đầu mối mạng: bắt buộc mã hóa trừ máy local hoặc chế độ dev", () => {
   assert.doesNotThrow(() => assertSecureEndpoint("https://chat.example.vn", false));
-  assert.doesNotThrow(() => assertSecureEndpoint("xmpps://chat.example.vn:5223", false));
+  assert.doesNotThrow(() => assertSecureEndpoint("wss://abcd.supabase.co/realtime/v1", false));
   assert.doesNotThrow(() => assertSecureEndpoint("http://127.0.0.1:8080", false));
   assert.doesNotThrow(() => assertSecureEndpoint("http://localhost:8080", false));
   assert.throws(() => assertSecureEndpoint("http://chat.example.vn", false), /mã hóa/);
-  assert.throws(() => assertSecureEndpoint("xmpp://chat.example.vn:5222", false), /mã hóa/);
-  assert.throws(() => assertSecureEndpoint("xmpp://127.0.0.1:5222", false), /mã hóa/); // STARTTLS có thể bị gỡ
-  assert.doesNotThrow(() => assertSecureEndpoint("xmpp://127.0.0.1:5222", true));
+  assert.doesNotThrow(() => assertSecureEndpoint("https://abcd.supabase.co", false));
+  assert.throws(() => assertSecureEndpoint("ws://abcd.supabase.co", false), /mã hóa/);
 });
 
 import { ChatCore } from "../core/chat-core.js";
@@ -131,8 +127,6 @@ test("không kết nối được máy chủ → thông báo dễ hiểu", async
 });
 
 import { decideIncomingMessage } from "../core/model.js";
-import { xml } from "@xmpp/client";
-import { Xmlns } from "@yc/contracts";
 
 test("tin nhắn đến: chưa mở cửa sổ → tự mở; đã mở → không mở thêm; thu nhỏ/không focus → nhấp nháy; tắt tùy chọn → không mở", () => {
   assert.deepEqual(decideIncomingMessage({ window: null, settings: S }), { open: true, flash: false });
@@ -142,27 +136,51 @@ test("tin nhắn đến: chưa mở cửa sổ → tự mở; đã mở → khô
   assert.deepEqual(decideIncomingMessage({ window: null, settings: { ...S, autoOpenChat: false } }), { open: false, flash: false });
 });
 
-test("ChatCore: chỉ tin đến TRỰC TIẾP phát 'incoming-message'; tin từ đồng bộ lịch sử thì không", () => {
+test("ChatCore: chỉ tin đến TRỰC TIẾP phát 'incoming-message'; tin từ đồng bộ lịch sử thì không", async () => {
+  const me = "11111111-1111-1111-1111-111111111111", peer = "22222222-2222-2222-2222-222222222222";
   const c = new ChatCore({ apiBase: "http://127.0.0.1:1" });
-  c.me = { userId: "11111111-1111-1111-1111-111111111111", jid: "u11111111111111111111111111111111@localhost" };
-  const peerJid = "u22222222222222222222222222222222@localhost";
+  c.me = { userId: me };
   const got = [];
   c.on("incoming-message", (e) => got.push(e));
-  c.onMessage(xml("message", { from: peerJid + "/r", type: "chat", id: "o1" }, xml("body", {}, "chào"), xml("origin-id", { xmlns: Xmlns.SID, id: "o1" })));
-  assert.deepEqual(got, [{ peer: "22222222-2222-2222-2222-222222222222" }]);
-  c.onMessage(xml("message", { from: peerJid + "/r", type: "chat", id: "o1" }, xml("body", {}, "chào"), xml("origin-id", { xmlns: Xmlns.SID, id: "o1" })));
+  const msg = { id: "m1", from: peer, to: me, originId: "o1", body: "chào", ts: new Date().toISOString() };
+  c.onBroadcast("message", msg);
+  assert.deepEqual(got, [{ peer }]);
+  c.onBroadcast("message", msg);
   assert.equal(got.length, 1, "bản trùng không mở lại cửa sổ");
-  c.ingestArchived(xml("result", { xmlns: Xmlns.MAM, id: "a2" }, xml("forwarded", { xmlns: "urn:xmpp:forward:0" },
-    xml("delay", { xmlns: "urn:xmpp:delay", stamp: new Date().toISOString() }),
-    xml("message", { from: peerJid + "/r", to: c.me.jid, type: "chat" }, xml("body", {}, "cũ"), xml("origin-id", { xmlns: Xmlns.SID, id: "o2" })))));
+  c.sb = { rpc: async (name) => name === "yc_history"
+    ? { data: [{ id: "m2", sender_id: peer, recipient_id: me, origin_id: "o2", body: "cũ", ts: new Date().toISOString(), delivered: false }], error: null }
+    : { data: 0, error: null } };
+  await c.syncHistory();
+  assert.equal(c.conversation(peer).length, 2);
   assert.equal(got.length, 1, "tin lịch sử không bật cửa sổ");
+  // tin mình gửi từ máy khác: hiện ở đúng cuộc trò chuyện, không bật cửa sổ
+  c.onBroadcast("message", { id: "m3", from: me, to: peer, originId: "o3", body: "từ máy khác", ts: new Date().toISOString() });
+  assert.equal(c.conversation(peer).find((m) => m.originId === "o3").dir, "out");
+  assert.equal(got.length, 1);
+});
+
+test("ChatCore: đang Ẩn thì không gửi xác nhận đã chuyển; sự kiện session.revoked → session-expired", () => {
+  const c = new ChatCore({ apiBase: "http://127.0.0.1:1" });
+  c.me = { userId: "11111111-1111-1111-1111-111111111111" };
+  const calls = [];
+  c.sb = { rpc: (name, args) => { calls.push([name, args]); return Promise.resolve({ data: 1, error: null }); } };
+  c.mode = "invisible";
+  c.onBroadcast("message", { id: "m1", from: "22222222-2222-2222-2222-222222222222", to: c.me.userId, originId: "o1", body: "x", ts: new Date().toISOString() });
+  assert.deepEqual(calls, []);
+  c.mode = "online";
+  c.onBroadcast("message", { id: "m2", from: "22222222-2222-2222-2222-222222222222", to: c.me.userId, originId: "o2", body: "y", ts: new Date().toISOString() });
+  assert.deepEqual(calls, [["yc_ack_delivered", { p_ids: ["m2"] }]]);
+  let expired = 0;
+  c.on("session-expired", () => expired++);
+  c.onBroadcast("event", { type: "session.revoked" });
+  assert.equal(expired, 1);
 });
 
 test("chế độ bỏ kiểm tra chứng chỉ (dev/dùng thử) CHỈ áp dụng cho máy chủ trên chính máy này", () => {
-  assert.doesNotThrow(() => assertSecureEndpoint("xmpps://127.0.0.1:5223", true));
+  assert.doesNotThrow(() => assertSecureEndpoint("http://127.0.0.1:54321", true));
   assert.doesNotThrow(() => assertSecureEndpoint("http://localhost:8090", true));
   assert.throws(() => assertSecureEndpoint("https://chat.example.vn", true), /chỉ dùng cho máy chủ trên chính máy này/);
-  assert.throws(() => assertSecureEndpoint("xmpps://10.0.0.5:5223", true), /chỉ dùng cho máy chủ trên chính máy này/);
+  assert.throws(() => assertSecureEndpoint("https://10.0.0.5", true), /chỉ dùng cho máy chủ trên chính máy này/);
   assert.throws(() => new ChatCore({ apiBase: "https://chat.example.vn", insecureTls: true }), /chỉ dùng cho máy chủ trên chính máy này/);
 });
 

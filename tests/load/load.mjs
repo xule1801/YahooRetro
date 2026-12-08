@@ -1,6 +1,6 @@
-// Thử tải mục tiêu đề xuất: 100 tài khoản, 30 kết nối XMPP đồng thời, 2 bản API chạy song song.
+// Thử tải mục tiêu đề xuất: 100 tài khoản, 30 kết nối Realtime đồng thời, 2 bản API chạy song song.
 // Đo: thời gian đăng ký, kết nối, độ trễ tin end-to-end (p50/p95/p99), tỷ lệ mất/trùng, Buzz rate-limit liên bản API.
-// Chạy: npm run infra:up && npm run load   (môi trường LOCAL, dữ liệu giả; không chạy với hệ thống thật)
+// Chạy: npx supabase start && npm run load   (Supabase LOCAL, dữ liệu giả; không chạy với hệ thống thật)
 import { spawn, execFileSync } from "node:child_process";
 import { writeFileSync, mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -11,7 +11,7 @@ import { ChatCore } from "../../apps/windows/core/chat-core.js";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 // Thử tải tạo 100 tài khoản → chạy trên BỘ MÁY CHỦ TEST, không làm bẩn môi trường dùng thử.
-process.loadEnvFile(resolve(ROOT, "infra/.env.test"));
+process.loadEnvFile(resolve(ROOT, ".env.test"));
 if (process.env.YC_TEST_STACK !== "1") throw new Error("Từ chối chạy thử tải: không phải bộ máy chủ test");
 const N_USERS = Number(process.env.LOAD_USERS ?? 100);
 const N_CONN = Number(process.env.LOAD_CONNECTIONS ?? 30);
@@ -30,11 +30,11 @@ async function pool(items, limit, fn) {
   return out;
 }
 
-const owner = new pg.Client({ connectionString: `postgres://yc_owner:${encodeURIComponent(process.env.YC_PG_OWNER_PASSWORD)}@127.0.0.1:${process.env.YC_PG_PORT ?? 5433}/yahoochat` });
+const owner = new pg.Client({ connectionString: process.env.YC_DATABASE_URL });
 await owner.connect();
 
 // ---- 2 bản API dùng chung DB/Prosody ----
-const apis = PORTS.map((port) => spawn(process.execPath, ["--env-file=../../infra/.env.test", "src/server.ts"], {
+const apis = PORTS.map((port) => spawn(process.execPath, ["--env-file=../../.env.test", "src/server.ts"], {
   cwd: resolve(ROOT, "services/api"), env: { ...process.env, YC_API_PORT: String(port), YC_LOG_LEVEL: "warn" }, stdio: ["ignore", "ignore", "inherit"],
 }));
 const bases = PORTS.map((p) => `http://127.0.0.1:${p}`);
@@ -45,7 +45,7 @@ const errors = [];
 
 try {
   // ---- 1. Đăng ký 100 tài khoản (SMS giả lập) ----
-  const inv = JSON.parse(execFileSync(process.execPath, ["--env-file=../../infra/.env.test", "src/cli.ts", "invite", "create", "--uses", String(N_USERS), "--days", "1", "--note", "load test"], { cwd: resolve(ROOT, "services/api"), encoding: "utf8" }).replace(/^[^{]*/, ""));
+  const inv = JSON.parse(execFileSync(process.execPath, ["--env-file=../../.env.test", "src/cli.ts", "invite", "create", "--uses", String(N_USERS), "--days", "1", "--note", "load test"], { cwd: resolve(ROOT, "services/api"), encoding: "utf8" }).replace(/^[^{]*/, ""));
   const regLat = [];
   const cores = await pool([...Array(N_USERS).keys()], 10, async (i) => {
     const c = new ChatCore({ apiBase: bases[i % bases.length], insecureTls: true });
@@ -123,8 +123,8 @@ try {
   report.buzzMs = stats(bzLat);
 
   // ---- 6. Tài nguyên DB ----
-  report.db = (await owner.query(`SELECT (SELECT count(*) FROM public.prosodyarchive)::int AS archive_rows, pg_size_pretty(pg_database_size('yahoochat')) AS db_size,
-    (SELECT count(*) FROM pg_stat_activity WHERE datname='yahoochat')::int AS connections`)).rows[0];
+  report.db = (await owner.query(`SELECT (SELECT count(*) FROM app.messages)::int AS message_rows, pg_size_pretty(pg_database_size('postgres')) AS db_size,
+    (SELECT count(*) FROM pg_stat_activity WHERE datname='postgres')::int AS connections`)).rows[0];
   for (const c of active) await c.disconnect();
 } catch (e) {
   errors.push("FATAL: " + (e.stack ?? e));

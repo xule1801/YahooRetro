@@ -1,21 +1,20 @@
 // Đăng ký bằng mã mời, xác minh kênh, đăng nhập, khôi phục, nick. Thiết kế §3.1.
 import { randomUUID } from "node:crypto";
-import argon2 from "argon2";
+import { hashPassword, verifyPassword } from "../password.ts";
 import { z } from "zod";
-import { NICK_PATTERN, normalizeNick, userLocalpart, EventType } from "@yc/contracts";
+import { NICK_PATTERN, normalizeNick, EventType } from "@yc/contracts";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { Deps } from "../app.ts";
 import { withTx, isUniqueViolation, type Tx } from "../db.ts";
 import { addMs, DAY } from "../clock.ts";
 import { AppError } from "../errors.ts";
-import { hmac, randomOtp, randomToken, safeEqualHex, sha256, xmppToken } from "../crypto.ts";
+import { hmac, randomOtp, randomToken, safeEqualHex, sha256 } from "../crypto.ts";
 import { hashInvite, inviteIsUsable } from "./invites.ts";
-import { enqueue, flushOutbox } from "../xmpp-appsvc.ts";
+import { notifyEvent } from "../realtime.ts";
 
 const RESERVED = new Set(["admin", "administrator", "root", "system", "support", "appsvc", "yahoo", "yahoochat",
   "moderator", "help", "null", "undefined", "everyone", "operator", "security"]);
 const PASSWORD = z.string().min(10, "Mật khẩu tối thiểu 10 ký tự").max(128);
-const ARGON = { type: argon2.argon2id, memoryCost: 19456, timeCost: 2, parallelism: 1 } as const; // OWASP 2023 tối thiểu
 
 export function normalizeAddress(channel: "email" | "phone", raw: string): string {
   if (channel === "email") {
@@ -96,7 +95,7 @@ export function accountRoutes(app: FastifyInstance, deps: Deps) {
   const { db, clock, config } = deps;
   const otpHash = (id: string, otp: string) => hmac(config.otpSecret, `${id}:${otp}`);
   let dummyHash: Promise<string> | null = null;
-  const getDummy = () => (dummyHash ??= argon2.hash("dummy-password-for-timing", ARGON));
+  const getDummy = () => (dummyHash ??= hashPassword("dummy-password-for-timing"));
 
   // ---- Đăng ký ----
   app.post("/v1/registration/start", async (req, reply) => {
@@ -143,7 +142,7 @@ export function accountRoutes(app: FastifyInstance, deps: Deps) {
   app.post("/v1/registration/complete", async (req, reply) => {
     const b = z.object({ verificationToken: z.string().max(100), password: PASSWORD, nick: z.string().max(64) }).parse(req.body);
     validateNick(b.nick);
-    const hash = await argon2.hash(b.password, ARGON);
+    const hash = await hashPassword(b.password);
     const res = await withTx(db, async (tx) => {
       const now = clock.now();
       const r = (await tx.query("SELECT * FROM app.registrations WHERE verification_token_hash=$1 FOR UPDATE", [sha256(b.verificationToken)])).rows[0];
@@ -191,7 +190,7 @@ export function accountRoutes(app: FastifyInstance, deps: Deps) {
        LEFT JOIN app.nick_claims n ON n.user_id=u.id AND n.kind='active'
        WHERE u.disabled_at IS NULL AND (u.email=$1 OR u.phone=$1 OR n.nick_lower=$2) LIMIT 1`,
       [address, normalizeNick(ident)])).rows[0];
-    const ok = await argon2.verify(u?.password_hash ?? (await getDummy()), b.password).catch(() => false);
+    const ok = await verifyPassword(u?.password_hash ?? (await getDummy()), b.password);
     if (!u || !ok) {
       await db.query("INSERT INTO app.login_failures(key, at) VALUES ($1,$3), ($2,$3)", [key, ipKey, now]);
       throw new AppError("UNAUTHENTICATED");
@@ -224,7 +223,7 @@ export function accountRoutes(app: FastifyInstance, deps: Deps) {
 
   app.post("/v1/auth/recovery/complete", async (req, reply) => {
     const b = z.object({ recoveryId: z.uuid(), otp: z.string().regex(/^\d{6}$/), newPassword: PASSWORD }).parse(req.body);
-    const hash = await argon2.hash(b.newPassword, ARGON);
+    const hash = await hashPassword(b.newPassword);
     const res = await withTx(db, async (tx) => {
       const now = clock.now();
       const r = (await tx.query("SELECT * FROM app.recoveries WHERE id=$1 FOR UPDATE", [b.recoveryId])).rows[0];
@@ -236,11 +235,12 @@ export function accountRoutes(app: FastifyInstance, deps: Deps) {
       await tx.query("UPDATE app.recoveries SET used_at=$2 WHERE id=$1", [r.id, now]);
       await tx.query("UPDATE app.users SET password_hash=$2, password_changed_at=$3 WHERE id=$1", [r.user_id, hash, now]);
       await tx.query("UPDATE app.sessions SET revoked_at=$2 WHERE user_id=$1 AND revoked_at IS NULL", [r.user_id, now]);
-      await enqueue(tx, clock, "disconnect", { user: userLocalpart(r.user_id) });
-      return true;
+      await notifyEvent(tx, r.user_id, EventType.SESSION_REVOKED);
+      return r.user_id as string;
     });
     if (!res) throw new AppError("VERIFICATION_FAILED");
-    await flushOutbox(db, deps.xmpp).catch(() => {});
+    // Phiên Supabase đã mất quyền ngay (app.uid() kiểm tra app.sessions); thu hồi thêm refresh token cho sạch.
+    await deps.sbAuth.signOutAll(res).catch((e) => req.log.warn({ errMessage: (e as Error).message }, "signOutAll failed"));
     return reply.code(204).send();
   });
 
@@ -248,15 +248,15 @@ export function accountRoutes(app: FastifyInstance, deps: Deps) {
   app.get("/v1/me", async (req) => {
     const me = await authenticate(deps, req);
     const u = (await db.query("SELECT id, nick, email, phone FROM app.users WHERE id=$1", [me.userId])).rows[0];
-    return { userId: u.id, nick: u.nick, jid: `${userLocalpart(u.id)}@${config.domain}`, channel: u.email ? "email" : "phone" };
+    return { userId: u.id, nick: u.nick, channel: u.email ? "email" : "phone" };
   });
 
   app.put("/v1/me/password", async (req, reply) => {
     const me = await authenticate(deps, req);
     const b = z.object({ currentPassword: z.string().max(128), newPassword: PASSWORD }).parse(req.body);
     const u = (await db.query("SELECT password_hash FROM app.users WHERE id=$1", [me.userId])).rows[0];
-    if (!(await argon2.verify(u.password_hash, b.currentPassword).catch(() => false))) throw new AppError("UNAUTHENTICATED");
-    const hash = await argon2.hash(b.newPassword, ARGON);
+    if (!(await verifyPassword(u.password_hash, b.currentPassword))) throw new AppError("UNAUTHENTICATED");
+    const hash = await hashPassword(b.newPassword);
     const now = clock.now();
     await withTx(db, async (tx) => {
       await tx.query("UPDATE app.users SET password_hash=$2, password_changed_at=$3 WHERE id=$1", [me.userId, hash, now]);
@@ -272,10 +272,9 @@ export function accountRoutes(app: FastifyInstance, deps: Deps) {
       await claimNick(tx, me.userId, b.nick, clock.now(), config.nickHoldDays);
       const { rows } = await tx.query("SELECT friend_id FROM app.friendships WHERE user_id=$1", [me.userId]);
       for (const r of rows) {
-        await enqueue(tx, clock, "notify", { to: userLocalpart(r.friend_id), type: EventType.NICK_CHANGED });
+        await notifyEvent(tx, r.friend_id, EventType.NICK_CHANGED);
       }
     });
-    await flushOutbox(db, deps.xmpp).catch(() => {});
     return { userId: me.userId, nick: b.nick };
   });
 
@@ -289,16 +288,17 @@ export function accountRoutes(app: FastifyInstance, deps: Deps) {
     return { userId: r.id, nick: r.nick };
   });
 
-  // ---- Token XMPP ngắn hạn ----
-  app.post("/v1/xmpp/token", async (req) => {
+  // ---- Phiên Realtime (Supabase) ----
+  // Client dùng phiên này để vào kênh Realtime và gọi RPC (gửi tin, lịch sử, nhịp tim). supabase-js tự làm mới token;
+  // quyền gắn với phiên app hiện tại: đăng xuất/đổi mật khẩu/khóa tài khoản → mất quyền ngay.
+  app.post("/v1/realtime/session", async (req) => {
     const me = await authenticate(deps, req);
-    const localpart = userLocalpart(me.userId);
-    // Prosody so với đồng hồ thật của máy chủ, nên dùng Date.now() chứ không dùng clock giả lập.
-    const exp = Math.floor(Date.now() / 1000) + config.xmppTokenTtlSec;
+    const s = await deps.sbAuth.createSession(me.userId);
+    await db.query("INSERT INTO app.sb_sessions(sb_session_id, app_session_id, user_id, created_at) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING",
+      [s.sbSessionId, me.sessionId, me.userId, clock.now()]);
     return {
-      jid: `${localpart}@${config.domain}`, username: localpart, domain: config.domain,
-      service: config.xmppPublicService,
-      token: xmppToken(config.xmppTokenSecret, localpart, exp), expiresAt: new Date(exp * 1000),
+      url: config.supabase.url, publishableKey: config.supabase.publishableKey,
+      accessToken: s.accessToken, refreshToken: s.refreshToken, expiresAt: s.expiresAt, userId: me.userId,
     };
   });
 }

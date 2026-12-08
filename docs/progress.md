@@ -41,6 +41,28 @@ Tài liệu vận hành, tự rà soát bảo mật, quét lỗ hổng và giấ
 - Ruling: Chấp nhận 6 advisory mức Moderate trong `minimatch` (công cụ build, không phân phối) — nếu sai: chờ electron-builder phát hành bản vá.
 - Ruling: Không dùng subagent reviewer vì người dùng không yêu cầu; rà soát cuối là tự rà soát — nếu sai: chạy `/code-review` hoặc rà soát độc lập.
 
+## Nhánh `vercel-host` — chuyển sang Vercel + Supabase (2026-12-08)
+Yêu cầu của chủ dự án: triển khai trên Vercel, mọi DB/server dùng gói miễn phí, DB là Supabase hoặc Firebase. Chi tiết ở [ADR 003](decisions/003-vercel-supabase.md) và [deploy-vercel-supabase.md](deploy-vercel-supabase.md).
+- Kết quả kiểm thử trên Supabase local:
+
+  | Bộ test | Kết quả |
+  |---|---|
+  | API (gồm 9 test Realtime/RLS tích hợp) | 41/41 |
+  | `tsc` | sạch |
+  | contracts | 5/5 |
+  | client unit | 24/24 |
+  | E2E hai client | 11/11 |
+  | UI Electron | 19/19 |
+  | Bundle Vercel qua launcher giả lập | smoke OK |
+- Ruling: Chọn **Supabase** thay Firebase. Lý do: giữ được PostgreSQL, toàn bộ schema/ràng buộc và CLI/backup; có Realtime với RLS; gói free không cần thẻ. Nếu sai thì phải viết lại tầng dữ liệu sang Firestore.
+- Ruling: Bỏ Prosody/XMPP. Tin nhắn đi qua RPC `yc_send_message` cộng Broadcast. Trạng thái dùng Realtime Presence. Lịch sử lưu ở `app.messages`. Nếu sai thì cần một máy chủ XMPP chạy liên tục, không có ở gói free của Vercel.
+- Ruling: Phiên Realtime được cấp bằng Supabase Auth admin (`generate_link` → `verify`) cho một user ẩn cùng id, thay vì tự ký JWT. Bảng `app.sb_sessions` gắn phiên JWT với phiên app nên thu hồi có hiệu lực ngay. Nếu sai thì chuyển sang khóa ký JWT riêng.
+- Ruling: Đổi `argon2` (native) sang `hash-wasm` argon2id, cùng tham số, vì Vercel không build native ổn định. Hash cũ dạng PHC vẫn đọc được.
+- Ruling: Môi trường test là Supabase local (`npm run supabase:start`). Test từ chối chạy nếu DB không phải local.
+- Ruling: Giữ nguyên `infra/.env` và `infra/.env.test` (bí mật local của chủ dự án, không theo dõi bởi git). Đã xóa phần còn lại của `infra/`.
+- Ruling: Buzz chỉ giao khi người nhận gửi nhịp tim trong 60 giây gần nhất. Client gửi nhịp tim mỗi 25 giây.
+- Chưa làm (cần chủ dự án): tạo tài khoản Supabase/Vercel, đẩy nhánh lên GitHub, deploy theo hướng dẫn, build bản cài với `apiBase` thật.
+
 ## Việc còn mở (cần người dùng quyết định)
 1. ~~Tên sản phẩm chính thức~~ — đã chốt "Zahu!Messenger" (2026-11-20); còn cần đánh giá rủi ro nhãn hiệu (xem licenses.md).
 2. Nhà cung cấp cloud, tên miền, SMTP, SMS (cần báo giá thật; agent không tạo tài khoản trả phí).

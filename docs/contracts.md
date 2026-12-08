@@ -1,15 +1,15 @@
 # Contracts v1 (đã triển khai)
 
-Nguồn sự thật cho mã lỗi, hằng số, namespace: [`packages/contracts/index.js`](../packages/contracts/index.js). Tài liệu này mô tả đúng những gì mã đang làm (cập nhật 2026-11-19). Các khác biệt so với bản nháp ở Cổng 1 được ghi ở cuối.
+Nguồn sự thật cho mã lỗi, hằng số, namespace: [`packages/contracts/index.js`](../packages/contracts/index.js). Tài liệu này mô tả đúng những gì mã đang làm (cập nhật 2026-12-08: Vercel + Supabase, ADR 003). Các khác biệt so với bản nháp ở Cổng 1 được ghi ở cuối.
 
 ## 1. Quy ước chung
 
-- REST JSON, tiền tố `/v1`. API chỉ nghe `127.0.0.1` theo mặc định. Môi trường thật đặt sau reverse proxy TLS (`https://`).
+- REST JSON, tiền tố `/v1`. Môi trường thật: Vercel Function (`https://<project>.vercel.app`). Khi chạy bằng Node, API chỉ nghe `127.0.0.1`.
 - Thời gian: ISO-8601 UTC, do **server** gán.
-- Định danh: `userId` là UUID nội bộ, bất biến. JID XMPP = `u<uuid bỏ gạch>@<domain>`, không hiển thị cho người dùng. `nick` chỉ dùng để tìm và hiển thị.
+- Định danh: `userId` là UUID nội bộ, bất biến; user Supabase Auth ẩn có cùng id. `nick` chỉ dùng để tìm và hiển thị.
 - Xác thực REST: `Authorization: Bearer <token>`. Token phiên ngẫu nhiên 256 bit, DB chỉ lưu SHA-256 của token. Hạn 30 ngày, bị thu hồi khi đăng xuất, đặt lại mật khẩu hoặc khóa tài khoản.
-- Xác thực XMPP: `POST /v1/xmpp/token` trả token HMAC-SHA256 hạn 5 phút. Prosody kiểm tra token qua `mod_auth_appsvc`.
-- **Client luôn kết nối XMPP bằng TLS trực tiếp (`xmpps://…:5223`).** Client từ chối `xmpp://` (STARTTLS) và `http://` tới máy không phải localhost, trừ khi chạy chế độ dev (`YC_DEV_INSECURE_TLS=1`).
+- Xác thực Realtime/RPC: `POST /v1/realtime/session` trả phiên Supabase Auth (JWT 10 phút + refresh token; supabase-js tự làm mới). Mọi RPC và mọi lần vào kênh đều kiểm tra phiên app tương ứng còn hiệu lực (`app.uid()`).
+- Client từ chối `http://`/`ws://` tới máy không phải localhost (API và Supabase phải là `https://`), trừ khi chạy chế độ dev (`YC_DEV_INSECURE_TLS=1`, chỉ cho máy local).
 - Idempotency: `POST /v1/friend-requests` và `POST /v1/buzz` nhận header `Idempotency-Key`. Lặp lại cùng key thì trả nguyên kết quả thành công lần trước (lưu 24 giờ).
 - Lỗi: `{ "error": { "code", "message", "retryAfterSec"? } }`. Lỗi `429` có kèm header `Retry-After`.
 
@@ -39,38 +39,37 @@ Nguồn sự thật cho mã lỗi, hằng số, namespace: [`packages/contracts/
 | `POST /v1/auth/login` `{identifier: nick\|email\|phone, password}` | → `{userId, nick, token, expiresAt}` |
 | `POST /v1/auth/logout` | → `204` |
 | `POST /v1/auth/recovery/start` `{address}` | → luôn `202 {recoveryId}` |
-| `POST /v1/auth/recovery/complete` `{recoveryId, otp, newPassword}` | → `204`. Thu hồi mọi phiên và ngắt mọi kết nối XMPP |
-| `GET /v1/me` | → `{userId, nick, jid, channel}` |
+| `POST /v1/auth/recovery/complete` `{recoveryId, otp, newPassword}` | → `204`. Thu hồi mọi phiên (kể cả quyền Realtime/RPC, ngay lập tức), gửi sự kiện `session.revoked` |
+| `GET /v1/me` | → `{userId, nick, channel}` |
 | `PUT /v1/me/password` `{currentPassword, newPassword}` | → `204`, thu hồi các phiên khác |
 | `PUT /v1/me/nick` `{nick}` | → `{userId, nick}`. Nick cũ được giữ 30 ngày (chủ cũ vẫn lấy lại được). Bạn bè nhận sự kiện `nick.changed` |
 | `GET /v1/users/lookup?nick=` | → `{userId, nick}` hoặc `404`. So khớp chính xác, không phân biệt hoa/thường. Không trả trạng thái |
-| `POST /v1/xmpp/token` | → `{jid, username, domain, service: "xmpps://…", token, expiresAt}` |
+| `POST /v1/realtime/session` | → `{url, publishableKey, accessToken, refreshToken, expiresAt, userId}` — dùng với supabase-js |
 | `POST /v1/friend-requests` `{toUserId}` | → `201 {requestId, status: pending\|accepted}`. Nếu hai bên mời nhau thì tự thành bạn. Nếu người nhận đang chặn người gửi: phản hồi như bình thường, nhưng lời mời bị ẩn với người nhận |
 | `GET /v1/friend-requests?direction=in\|out` | → `{requests: [{requestId, userId, nick, createdAt}]}` |
 | `POST /v1/friend-requests/:id/accept\|decline\|cancel` | → `204`. Chỉ người nhận được accept/decline, chỉ người gửi được cancel; trường hợp khác trả `404` |
 | `DELETE /v1/friends/:userId` | → `204`, gỡ liên kết hai chiều |
 | `POST /v1/blocks` `{userId}` / `DELETE /v1/blocks/:userId` / `GET /v1/blocks` | Chặn: gỡ bạn, hủy lời mời mình đã gửi, ẩn lời mời từ người bị chặn |
-| `GET /v1/contacts` | → `{groups: [{groupId, name, isDefault, contacts: [{userId, nick, jid}]}]}`. Hiện diện lấy qua XMPP, không qua REST |
+| `GET /v1/contacts` | → `{groups: [{groupId, name, isDefault, contacts: [{userId, nick}]}]}`. Hiện diện lấy qua Realtime Presence, không qua REST |
 | `POST /v1/groups` `{name}` / `PATCH /v1/groups/:id` / `DELETE /v1/groups/:id` | Nhóm của riêng mỗi người. Xóa nhóm thì bạn bè trong nhóm chuyển về nhóm mặc định; không xóa được nhóm mặc định |
 | `PUT /v1/contacts/:userId/group` `{groupId}` | Chuyển một bạn sang nhóm khác |
-| `POST /v1/buzz` `{toUserId}` | → `202 {buzzId, expiresAt}` (hạn 5 giây) \| `409 RECIPIENT_UNAVAILABLE` \| `429` \| `403 NOT_FRIENDS`. Không xếp hàng, không phát lại |
-| `GET /healthz` | → `{ok, lastPurge, xmppOutboxPending}` |
+| `POST /v1/buzz` `{toUserId}` | → `202 {buzzId, expiresAt}` (hạn 5 giây) \| `409 RECIPIENT_UNAVAILABLE` (Offline, Ẩn hoặc quá 60 giây không có nhịp tim) \| `429` \| `403 NOT_FRIENDS`. Không xếp hàng, không phát lại |
+| `GET /healthz` | → `{ok, lastPurge}` (`lastPurge` do pg_cron ghi mỗi 15 phút) |
 
-Quản trị (mã mời, khóa tài khoản, purge, backup) **chỉ có qua CLI trên máy chủ**, không có endpoint mạng. Xem `docs/operations.md`.
+Quản trị (mã mời, khóa tài khoản, purge, backup) **chỉ có qua CLI trên máy quản trị** (nối DB bằng chuỗi kết nối bí mật), không có endpoint mạng. Xem `docs/operations.md`.
 
-## 4. XMPP (client ↔ Prosody)
+## 4. Realtime + RPC (client ↔ Supabase)
 
-| Stanza | Ý nghĩa |
+| Kênh / RPC | Ý nghĩa |
 |---|---|
-| `<presence>` không có `to`, có thể kèm `<show>dnd\|away</show>` và `<status>` (server cắt ở 140 ký tự) | Online/Bận/Vắng mặt. **Ẩn = không phát presence** (hoặc gửi `unavailable`) mà vẫn giữ kết nối |
-| `<message type="chat" id=X><body/><origin-id xmlns="urn:xmpp:sid:0" id=X/><request xmlns="urn:xmpp:receipts"/></message>` | Tin nhắn. Bắt buộc có `origin-id` (khóa chống trùng). Chỉ gửi được cho bạn bè (roster `both`) |
-| `<message type="headline" from=host><stored xmlns="urn:yahoochat:ack" origin-id id ts/></message>` | Server xác nhận **đã lưu**, kèm giờ server. Gửi lại cùng `origin-id` thì server trả lại đúng ack cũ, không lưu thêm |
-| `<received xmlns="urn:xmpp:receipts" id=X/>` | Người nhận xác nhận **đã chuyển**. Client đang Ẩn không gửi receipt |
-| `<message type="headline"><attention xmlns="urn:xmpp:attention:0"/><buzz xmlns="urn:yahoochat:buzz" id expires/></message>` | Buzz (chỉ appsvc gửi được). Client bỏ qua nếu đã quá `expires` |
-| `<message type="headline" from=host><event xmlns="urn:yahoochat:event" type=…/></message>` | Sự kiện: `friend.request`, `friend.accepted`, `friend.removed`, `contacts.changed`, `nick.changed` |
-| MAM (XEP-0313) | Lịch sử. Server ép `start ≥ now − 30 ngày` ở mọi truy vấn |
+| Kênh private `user:<myId>`, broadcast | Chỉ chủ nhân đọc được; chỉ server phát (client không có quyền phát). Sự kiện: `message` `{id, from, to, originId, body, ts}`; `receipt` `{id, originId, peer}`; `buzz` `{from, id, expires}` (client bỏ qua nếu đã quá `expires`); `event` `{type}` với `friend.request`, `friend.accepted`, `friend.removed`, `contacts.changed`, `nick.changed`, `session.revoked` |
+| Kênh private `presence:<userId>`, presence | Chủ nhân `track({mode: online|busy|away, status})`; chỉ bạn bè được nghe. **Ẩn = không track** (bạn bè thấy Offline) nhưng vẫn nghe `user:<myId>`. Bên nhận chỉ chấp nhận mode hợp lệ và cắt `status` ở 140 ký tự |
+| RPC `yc_send_message(p_to, p_origin_id, p_body)` | → `{id, originId, ts}` = server **đã lưu** (giờ server). Chỉ gửi được cho bạn bè (`NOT_FRIENDS`). Gửi lại cùng `originId` → trả lại đúng kết quả cũ, không lưu thêm. Tối đa 4000 ký tự |
+| RPC `yc_history(p_after_ts?, p_after_id?, p_limit?)` | Tin của mình (gửi + nhận) trong hạn 30 ngày, phân trang theo `(ts, id)`, tối đa 1000/lần |
+| RPC `yc_ack_delivered(p_ids uuid[])` | Người nhận xác nhận **đã chuyển** → người gửi nhận `receipt`. Client đang Ẩn không gọi |
+| RPC `yc_heartbeat(p_mode)` | Nhịp tim ~25 giây/lần (`online|busy|away|invisible|offline`); dùng để quyết định Buzz |
 
-Phía server chặn từ client: subscribe/probe/directed presence, roster-set, IQ tới người dùng khác, Attention, payload dành riêng (`event`/`stored`/`buzz`), message không phải `chat`, và chat tới người không phải bạn bè.
+Lỗi RPC trả trong `error.message`: `UNAUTHENTICATED` (phiên app đã thu hồi/hết hạn), `NOT_FRIENDS`, `INVALID_INPUT`. Người dùng `anon` (chưa đăng nhập) không gọi được RPC nào.
 
 ## 5. Thay đổi so với bản nháp Cổng 1
 
@@ -81,3 +80,6 @@ Phía server chặn từ client: subscribe/probe/directed presence, roster-set, 
 | WebSocket `/v1/events` | Headline XMPP `urn:yahoochat:event` | Dùng chung kết nối đã có, không lưu và không xếp hàng |
 | Endpoint `/v1/admin/*` | CLI trên máy chủ | Không mở bề mặt quản trị ra Internet. Truy cập shell/SSH đóng vai trò xác thực mạnh |
 | `xmpp://` (STARTTLS) cho client | `xmpps://` cổng 5223 | Chống tấn công hạ cấp STARTTLS (rà soát bảo mật) |
+| Prosody/XMPP (`xmpps://` cổng 5223), MAM, roster, `mod_yc_policy` | Supabase Realtime + RPC + RLS (ADR 003, 2026-12-08) | Vercel không giữ được kết nối lâu dài; dùng dịch vụ realtime miễn phí của Supabase |
+| `POST /v1/xmpp/token` (HMAC 5 phút) | `POST /v1/realtime/session` (Supabase Auth, JWT 10 phút + refresh) | Không tự ký JWT (Supabase không khuyến khích HS256); thu hồi ngay nhờ `app.uid()` |
+| Server cắt dòng trạng thái 140 ký tự | Cả bên gửi và bên nhận đều cắt | Payload presence không đi qua RLS |

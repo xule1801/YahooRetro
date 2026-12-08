@@ -1,5 +1,7 @@
 # Hướng dẫn: đăng ký Oracle Cloud miễn phí và cài máy chủ Zahu!Messenger
 
+> **Lưu ý (2026-12-08):** Hướng dẫn này dành cho kiến trúc Prosody/Docker ở nhánh `main`. Nhánh `vercel-host` đã bỏ `infra/` và Prosody. Ở nhánh đó, hãy làm theo [deploy-vercel-supabase.md](deploy-vercel-supabase.md).
+
 Dành cho chủ dự án/người vận hành, làm lần đầu. Tổng thời gian khoảng **1–2 giờ**. Phần lớn là chờ Oracle duyệt tài khoản và tạo máy.
 
 Bộ cài (`infra/prod/`) đã được chạy thử trọn vẹn trên máy dev ngày 2026-11-20. Đã kiểm tra:
@@ -40,7 +42,15 @@ Bộ cài (`infra/prod/`) đã được chạy thử trọn vẹn trên máy dev
    - **Image:** *Change image* → **Canonical Ubuntu** → **24.04** (bản thường, không chọn *Minimal*).
    - **Shape:** *Change shape* → **Ampere** → **VM.Standard.A1.Flex** → kéo **OCPU = 2**, **Memory = 12 GB**. Kiểm tra có nhãn **Always Free-eligible**.
      (Hạn mức miễn phí ARM hiện là 2 OCPU / 12 GB cho cả tài khoản. Zahu!Messenger chỉ cần khoảng 0,3 GB, nên 1 OCPU / 6 GB cũng dư.)
-4. **Networking:** để mặc định *Create new virtual cloud network* và *Create new public subnet*. Bảo đảm **Assign a public IPv4 address = Yes**.
+4. **Networking (Primary VNIC).** Giao diện mới của Oracle hay bị lỗi: khi chọn *Create new virtual cloud network* ngay trong form này, nút **Automatically assign public IPv4 address** bị khóa với cảnh báo *"You must select a public subnet"*. Cách chắc chắn là tạo mạng trước:
+   - **Mở tab trình duyệt mới:** ☰ → **Networking** → **Virtual cloud networks** → **Start VCN Wizard** → **Create VCN with Internet Connectivity** → *VCN name* `zahu-vcn` → **Next** → **Create**. Trình hướng dẫn tự tạo subnet công khai, Internet Gateway và bảng định tuyến.
+   - **Quay lại form tạo máy:**
+     - *Primary network* = **Select existing virtual cloud network** → `zahu-vcn`;
+     - *Subnet* = **Select existing subnet** → chọn subnet **public** (vd `public subnet-zahu-vcn`, không chọn *private*);
+     - *Private IPv4* = Automatically assign;
+     - **bật** *Automatically assign public IPv4 address*;
+     - IPv6 để tắt.
+   - Lỡ tạo máy mà chưa có IP công khai thì gắn sau được: trang máy → **Networking** → VNIC → **IP administration** → dòng IPv4 → **⋮ Edit** → **Ephemeral public IP** → **Update**.
 5. **Add SSH keys:** chọn **Generate a key pair for me** → bấm **Save private key** (tệp `.key`) và **Save public key**. ⚠️ **Mất tệp private key thì không vào được máy chủ.** Cất vào `C:\Users\<tên bạn>\.ssh\zahu.key`.
 6. **Boot volume:** để mặc định (khoảng 50 GB, nằm trong 200 GB miễn phí).
 7. Bấm **Create**. Chờ trạng thái **Running** (1–3 phút). Ở trang máy, ghi lại **Public IP address**, ví dụ `140.245.x.x`.
@@ -55,7 +65,7 @@ Bộ cài (`infra/prod/`) đã được chạy thử trọn vẹn trên máy dev
 Oracle chặn mọi cổng trừ SSH (22). Cần mở thêm **80, 443** (web/HTTPS) và **5223** (chat).
 
 1. Trang máy `zahu-server` → mục **Primary VNIC** → bấm tên **Subnet**.
-2. Tab **Security** (hoặc *Security Lists*) → bấm **Default Security List for …**.
+2. Tab **Security** (hoặc *Security Lists*) → bấm **Default Security List for zahu-vcn**.
 3. **Security rules** → **Add Ingress Rules**. Thêm **3 quy tắc**, mỗi quy tắc gồm:
    - **Source CIDR:** `0.0.0.0/0`
    - **IP Protocol:** TCP

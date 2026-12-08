@@ -1,13 +1,13 @@
 // Bạn bè, chặn, nhóm danh bạ, Buzz. Thiết kế §3.2, §3.5. Quyền luôn kiểm tra phía server.
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { EventType, userLocalpart } from "@yc/contracts";
+import { EventType } from "@yc/contracts";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Deps } from "../app.ts";
 import { withTx, isUniqueViolation, type Tx } from "../db.ts";
 import { addMs } from "../clock.ts";
 import { AppError } from "../errors.ts";
-import { enqueue, flushOutbox } from "../xmpp-appsvc.ts";
+import { notify, notifyEvent } from "../realtime.ts";
 import { authenticate } from "./accounts.ts";
 
 const IdParam = z.object({ id: z.uuid() });
@@ -38,23 +38,21 @@ async function makeFriends(tx: Tx, deps: Deps, a: string, b: string) {
   const now = deps.clock.now();
   await tx.query("INSERT INTO app.friendships(user_id, friend_id, group_id, created_at) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING", [a, b, await defaultGroup(tx, a), now]);
   await tx.query("INSERT INTO app.friendships(user_id, friend_id, group_id, created_at) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING", [b, a, await defaultGroup(tx, b), now]);
-  await enqueue(tx, deps.clock, "friend-add", { a: userLocalpart(a), b: userLocalpart(b) });
-  await enqueue(tx, deps.clock, "notify", { to: userLocalpart(a), type: EventType.FRIEND_ACCEPTED });
-  await enqueue(tx, deps.clock, "notify", { to: userLocalpart(b), type: EventType.FRIEND_ACCEPTED });
+  // Quan hệ bạn bè trong DB là nguồn sự thật duy nhất cho quyền nhắn tin/xem trạng thái (RLS + RPC).
+  await notifyEvent(tx, a, EventType.FRIEND_ACCEPTED);
+  await notifyEvent(tx, b, EventType.FRIEND_ACCEPTED);
 }
 
 async function unfriend(tx: Tx, deps: Deps, a: string, b: string) {
   const r = await tx.query("DELETE FROM app.friendships WHERE (user_id=$1 AND friend_id=$2) OR (user_id=$2 AND friend_id=$1)", [a, b]);
   if ((r.rowCount ?? 0) > 0) {
-    await enqueue(tx, deps.clock, "friend-remove", { a: userLocalpart(a), b: userLocalpart(b) });
-    await enqueue(tx, deps.clock, "notify", { to: userLocalpart(b), type: EventType.FRIEND_REMOVED });
-    await enqueue(tx, deps.clock, "notify", { to: userLocalpart(a), type: EventType.CONTACTS_CHANGED });
+    await notifyEvent(tx, b, EventType.FRIEND_REMOVED);
+    await notifyEvent(tx, a, EventType.CONTACTS_CHANGED);
   }
 }
 
 export function socialRoutes(app: FastifyInstance, deps: Deps) {
   const { db, clock, config } = deps;
-  const flush = () => flushOutbox(db, deps.xmpp).catch(() => {});
 
   // ---------------- Lời mời kết bạn ----------------
   app.post("/v1/friend-requests", async (req, reply) => {
@@ -88,10 +86,9 @@ export function socialRoutes(app: FastifyInstance, deps: Deps) {
         const id = randomUUID();
         await tx.query("INSERT INTO app.friend_requests(id, from_user, to_user, status, suppressed, created_at) VALUES ($1,$2,$3,'pending',$4,$5)",
           [id, me.userId, b.toUserId, blockedByTarget, now]);
-        if (!blockedByTarget) await enqueue(tx, clock, "notify", { to: userLocalpart(b.toUserId), type: EventType.FRIEND_REQUEST });
+        if (!blockedByTarget) await notifyEvent(tx, b.toUserId, EventType.FRIEND_REQUEST);
         return { requestId: id, status: "pending" };
       });
-      await flush();
       return { status: 201, body: res };
     });
   });
@@ -119,7 +116,6 @@ export function socialRoutes(app: FastifyInstance, deps: Deps) {
       await tx.query("UPDATE app.friend_requests SET status=$2, decided_at=$3 WHERE id=$1", [id, status, clock.now()]);
       if (action === "accept") await makeFriends(tx, deps, r.from_user, r.to_user);
     });
-    await flush();
     return reply.code(204).send();
   };
   app.post("/v1/friend-requests/:id/accept", decide("accept"));
@@ -130,7 +126,6 @@ export function socialRoutes(app: FastifyInstance, deps: Deps) {
     const me = await authenticate(deps, req);
     const { userId } = UserParam.parse(req.params);
     await withTx(db, (tx) => unfriend(tx, deps, me.userId, userId));
-    await flush();
     return reply.code(204).send();
   });
 
@@ -146,7 +141,6 @@ export function socialRoutes(app: FastifyInstance, deps: Deps) {
       await tx.query("UPDATE app.friend_requests SET status='cancelled', decided_at=$3 WHERE from_user=$1 AND to_user=$2 AND status='pending'", [me.userId, b.userId, clock.now()]);
       await tx.query("UPDATE app.friend_requests SET suppressed=true WHERE from_user=$2 AND to_user=$1 AND status='pending'", [me.userId, b.userId]);
     });
-    await flush();
     return reply.code(204).send();
   });
   app.delete("/v1/blocks/:userId", async (req, reply) => {
@@ -171,7 +165,7 @@ export function socialRoutes(app: FastifyInstance, deps: Deps) {
     return {
       groups: groups.map((g) => ({
         groupId: g.id, name: g.name, isDefault: g.is_default,
-        contacts: contacts.filter((c) => c.group_id === g.id).map((c) => ({ userId: c.id, nick: c.nick, jid: `${userLocalpart(c.id)}@${config.domain}` })),
+        contacts: contacts.filter((c) => c.group_id === g.id).map((c) => ({ userId: c.id, nick: c.nick })),
       })),
     };
   });
@@ -244,14 +238,13 @@ export function socialRoutes(app: FastifyInstance, deps: Deps) {
       if (!allowed.rowCount) throw new AppError("RATE_LIMITED", { retryAfterSec: config.buzzPairIntervalSec });
       const buzzId = randomUUID();
       const expiresAt = addMs(now, config.buzzTtlSec * 1000);
-      let delivered = 0;
-      try {
-        delivered = (await deps.xmpp.command("buzz", {
-          from: userLocalpart(me.userId), to: userLocalpart(b.toUserId), id: buzzId, expires: expiresAt.toISOString(),
-        })).count;
-      } catch { delivered = 0; }
+      // Chỉ giao khi người nhận đang Online/Bận/Vắng và còn nhịp tim gần đây (app.presence, client gửi ~25 giây/lần).
       // Offline, Ẩn hay không xác nhận được: cùng một phản hồi.
-      if (delivered < 1) throw new AppError("RECIPIENT_UNAVAILABLE");
+      const available = (await db.query(
+        `SELECT 1 FROM app.presence WHERE user_id=$1 AND mode IN ('online','busy','away')
+           AND seen_at > now() - make_interval(secs => app.setting_int('presence_timeout_sec'))`, [b.toUserId])).rowCount;
+      if (!available) throw new AppError("RECIPIENT_UNAVAILABLE");
+      await notify(db, b.toUserId, "buzz", { from: me.userId, id: buzzId, expires: expiresAt.toISOString() });
       return { status: 202, body: { buzzId, expiresAt } };
     });
   });

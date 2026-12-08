@@ -1,15 +1,15 @@
-// Công cụ quản trị — chỉ chạy trên máy chủ (yêu cầu truy cập shell). Không có endpoint quản trị qua mạng.
+// Công cụ quản trị — chạy trên máy của quản trị viên, nối thẳng vào database Supabase bằng YC_DATABASE_URL
+// (giữ bí mật như mật khẩu). Không có endpoint quản trị qua mạng.
 import { parseArgs } from "node:util";
 import { resolve } from "node:path";
-import { userLocalpart, normalizeNick } from "@yc/contracts";
-import { loadConfig } from "./config.ts";
-import { createPool, withTx } from "./db.ts";
-import { migrate } from "./migrate.ts";
+import { normalizeNick, EventType } from "@yc/contracts";
+import { withTx } from "./db.ts";
+import { createDeps } from "./deps.ts";
+import { notifyEvent } from "./realtime.ts";
 import { systemClock } from "./clock.ts";
 import { createInvite, listInvites, revokeInvite } from "./modules/invites.ts";
 import { runPurge } from "./jobs/purge.ts";
 import { createBackup, pruneBackups, restoreBackup, encryptBuffer, decryptBuffer } from "./backup.ts";
-import { AppsvcXmpp, enqueue, flushOutbox } from "./xmpp-appsvc.ts";
 
 const HELP = `Zahu!Messenger — CLI quản trị
   invite create [--uses N] [--days D] [--note "..."]   Tạo mã mời (mặc định 1 lượt, 7 ngày)
@@ -19,8 +19,8 @@ const HELP = `Zahu!Messenger — CLI quản trị
   purge                                                 Chạy job xóa dữ liệu hết hạn ngay
   backup create                                         Tạo backup mã hóa + xóa bản quá hạn giữ
   backup prune                                          Chỉ xóa backup quá hạn giữ
-  backup restore <file> --target <db>                   Khôi phục vào database <db> (nên là DB mới)
-  backup encrypt < dump > file.enc                      Mã hóa dữ liệu từ stdin (dùng trong container, xem infra/prod/backup.sh)
+  backup restore <file> --target-url <postgres-url>     Khôi phục schema app vào database đích (đã chạy migration)
+  backup encrypt < dump > file.enc                      Mã hóa dữ liệu từ stdin
   backup decrypt < file.enc > dump                      Giải mã bản backup ra stdout
   sms-outbox                                            (Chỉ môi trường thử) xem SMS giả lập
 `;
@@ -40,12 +40,11 @@ if (cmd === "backup" && (sub === "encrypt" || sub === "decrypt")) {
   await new Promise(() => {}); // chờ ghi xong stdout rồi thoát trong callback
 }
 
-const config = loadConfig();
-const db = createPool(config.databaseUrl);
+const deps = createDeps();
+const { db, config } = deps;
 const out = (o: unknown) => console.log(typeof o === "string" ? o : JSON.stringify(o, null, 2));
 
 try {
-  await migrate(db);
   if (cmd === "invite" && sub === "create") {
     const { values } = parseArgs({ args: rest, options: { uses: { type: "string" }, days: { type: "string" }, note: { type: "string" } } });
     const inv = await createInvite(db, systemClock, {
@@ -64,30 +63,26 @@ try {
       await tx.query("UPDATE app.users SET disabled_at=$2 WHERE id=$1", [u.id, sub === "disable" ? now : null]);
       if (sub === "disable") {
         await tx.query("UPDATE app.sessions SET revoked_at=$2 WHERE user_id=$1 AND revoked_at IS NULL", [u.id, now]);
-        await enqueue(tx, systemClock, "disconnect", { user: userLocalpart(u.id) });
+        await notifyEvent(tx, u.id, EventType.SESSION_REVOKED);
       }
     });
-    if (sub === "disable") {
-      const x = new AppsvcXmpp({ service: config.xmppService, domain: config.domain, secret: config.xmppTokenSecret, insecureTls: config.devInsecureTls });
-      await flushOutbox(db, x).catch(() => {});
-      await x.stop();
-    }
+    if (sub === "disable") await deps.sbAuth.signOutAll(u.id).catch((e) => console.error("Cảnh báo: thu hồi phiên Supabase lỗi:", (e as Error).message));
     out(sub === "disable" ? "Đã khóa và ngắt mọi phiên" : "Đã mở khóa");
   } else if (cmd === "purge") {
-    out(await runPurge(db, systemClock, config.messageTtlDays));
+    out(await runPurge(db, systemClock));
   } else if (cmd === "backup" && sub === "create") {
     if (!config.backupKey) throw new Error("Thiếu YC_BACKUP_KEY");
     const dir = resolve(config.backupDir);
-    const file = await createBackup({ dir, key: config.backupKey, clock: systemClock });
+    const file = await createBackup({ dir, key: config.backupKey, clock: systemClock, dbUrl: config.databaseUrl });
     out({ file, pruned: pruneBackups(dir, systemClock, config.backupRetentionDays) });
   } else if (cmd === "backup" && sub === "prune") {
     out({ pruned: pruneBackups(resolve(config.backupDir), systemClock, config.backupRetentionDays) });
   } else if (cmd === "backup" && sub === "restore" && rest[0]) {
     if (!config.backupKey) throw new Error("Thiếu YC_BACKUP_KEY");
-    const { values, positionals } = parseArgs({ args: rest, allowPositionals: true, options: { target: { type: "string" } } });
-    if (!values.target) throw new Error("Cần --target <database>");
-    await restoreBackup({ file: positionals[0], key: config.backupKey, targetDb: values.target });
-    out(`Đã khôi phục vào ${values.target}. Bước tiếp theo BẮT BUỘC: chạy purge trên DB này trước khi phục vụ (xem docs/operations.md).`);
+    const { values, positionals } = parseArgs({ args: rest, allowPositionals: true, options: { "target-url": { type: "string" } } });
+    if (!values["target-url"]) throw new Error("Cần --target-url <postgres-url>");
+    await restoreBackup({ file: positionals[0], key: config.backupKey, targetUrl: values["target-url"] });
+    out("Đã khôi phục. Bước tiếp theo BẮT BUỘC: chạy purge trên database đích trước khi phục vụ (xem docs/operations.md).");
   } else if (cmd === "sms-outbox") {
     if (config.smsProvider !== "fake") throw new Error("Chỉ dùng khi YC_SMS_PROVIDER=fake");
     out((await db.query("SELECT phone, body, created_at FROM app.fake_sms_outbox ORDER BY id DESC LIMIT 20")).rows);

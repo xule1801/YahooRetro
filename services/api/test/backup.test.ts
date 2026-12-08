@@ -1,14 +1,13 @@
-// Tác vụ 5: backup mã hóa, giữ tối đa 7 ngày, khôi phục cách ly và lọc tin hết hạn trước khi phục vụ.
+// Tác vụ 5: backup mã hóa, giữ tối đa 7 ngày, khôi phục và lọc tin hết hạn trước khi phục vụ.
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { mkdtempSync, writeFileSync, readFileSync, readdirSync, utimesSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { randomBytes } from "node:crypto";
-import pg from "pg";
+import { randomBytes, randomUUID } from "node:crypto";
 import { encryptBuffer, decryptBuffer, pruneBackups, createBackup, restoreBackup } from "../src/backup.ts";
 import { runPurge } from "../src/jobs/purge.ts";
 import { FakeClock, DAY, systemClock } from "../src/clock.ts";
-import { ownerUrl, resetDb } from "./helpers.ts";
+import { dbUrl, resetDb } from "./helpers.ts";
 import { createPool } from "../src/db.ts";
 
 const key = randomBytes(32).toString("hex");
@@ -46,55 +45,31 @@ describe("thời hạn giữ backup", () => {
   });
 });
 
-describe("backup → khôi phục cách ly", () => {
-  it("bản dump được mã hóa; khôi phục vào DB riêng rồi purge: không còn tin quá hạn", async () => {
+describe("backup → khôi phục", () => {
+  it("bản dump (schema app) được mã hóa; khôi phục rồi purge: còn tin trong hạn, không còn tin quá hạn", async () => {
     await resetDb();
-    const owner = new pg.Client({ connectionString: ownerUrl() });
-    await owner.connect();
-    const now = Math.floor(Date.now() / 1000);
-    const row = (user: string, key: string, when: number, text: string) =>
-      owner.query(`INSERT INTO public.prosodyarchive(host,"user",store,key,"when","with",type,value) VALUES ('localhost',$1,'archive2',$2,$3,'x@localhost<chat','xml',$4)`,
-        [user, key, when, `<message><body>${text}</body></message>`]);
-    await row("u1", "k1", now - 29 * 86400, "tin-còn-hạn");
-    await row("u1", "k2", now - 31 * 86400, "tin-quá-hạn");
-
-    const file = await createBackup({ dir, key, clock: systemClock });
-    const raw = readFileSync(file);
-    expect(raw.includes(Buffer.from("tin-còn-hạn"))).toBe(false);
-
-    await owner.query("DROP DATABASE IF EXISTS yc_restore_test");
-    await restoreBackup({ file, key, targetDb: "yc_restore_test" });
-    const restoredUrl = ownerUrl().replace(/\/yahoochat$/, "/yc_restore_test");
-    const r = createPool(restoredUrl);
-    const res = await runPurge(r, systemClock, 30);
-    expect(res.ok).toBe(true);
-    const bodies = (await r.query(`SELECT value FROM public.prosodyarchive`)).rows.map((x) => x.value).join();
-    expect(bodies).toContain("tin-còn-hạn");
-    expect(bodies).not.toContain("tin-quá-hạn");
-    await r.end();
-    await owner.query("DROP DATABASE IF EXISTS yc_restore_test");
-    await owner.end();
-  }, 120000);
-});
-
-describe("job xóa trên DB mới cài", () => {
-  it("chưa có bảng của Prosody (Prosody chưa kịp khởi tạo) → job vẫn thành công, xóa 0", async () => {
-    const owner = new pg.Client({ connectionString: ownerUrl() });
-    await owner.connect();
-    await owner.query("DROP DATABASE IF EXISTS yc_purge_fresh");
-    await owner.query("CREATE DATABASE yc_purge_fresh");
-    await owner.end();
-    const fresh = createPool(ownerUrl().replace(/\/yahoochat$/, "/yc_purge_fresh"));
+    const db = createPool(dbUrl());
     try {
-      await fresh.query("CREATE SCHEMA app");
-      const { migrate } = await import("../src/migrate.ts");
-      await migrate(fresh);
-      const res = await runPurge(fresh, systemClock, 30);
-      expect(res).toMatchObject({ ok: true, deleted: 0 });
-    } finally {
-      await fresh.end();
-      const o2 = new pg.Client({ connectionString: ownerUrl() }); await o2.connect();
-      await o2.query("DROP DATABASE IF EXISTS yc_purge_fresh"); await o2.end();
-    }
-  });
+      const [u1, u2] = [randomUUID(), randomUUID()];
+      for (const [id, nick] of [[u1, "backup_a"], [u2, "backup_b"]]) {
+        await db.query("INSERT INTO app.users(id, nick, email, password_hash, created_at, password_changed_at) VALUES ($1,$2,$3,'x',now(),now())", [id, nick, nick + "@example.test"]);
+      }
+      const ins = (body: string, days: number) => db.query(
+        "INSERT INTO app.messages(sender_id, recipient_id, origin_id, body, created_at) VALUES ($1,$2,$3,$4, now() - make_interval(days => $5))",
+        [u1, u2, randomUUID(), body, days]);
+      await ins("tin-còn-hạn", 29); await ins("tin-quá-hạn", 31);
+
+      const file = await createBackup({ dir, key, clock: systemClock, dbUrl: dbUrl() });
+      expect(readFileSync(file).includes(Buffer.from("tin-còn-hạn"))).toBe(false);
+
+      await resetDb(); // mất dữ liệu
+      expect((await db.query("SELECT count(*)::int AS n FROM app.messages")).rows[0].n).toBe(0);
+      await restoreBackup({ file, key, targetUrl: dbUrl() });
+      expect((await db.query("SELECT body FROM app.messages ORDER BY body")).rows.map((r) => r.body)).toEqual(["tin-còn-hạn", "tin-quá-hạn"]);
+      const res = await runPurge(db, systemClock);
+      expect(res.ok).toBe(true);
+      expect((await db.query("SELECT body FROM app.messages")).rows.map((r) => r.body)).toEqual(["tin-còn-hạn"]);
+      expect((await db.query("SELECT nick FROM app.users ORDER BY nick")).rows.map((r) => r.nick)).toEqual(["backup_a", "backup_b"]);
+    } finally { await db.end(); }
+  }, 180000);
 });

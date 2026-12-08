@@ -1,6 +1,5 @@
 // Tác vụ 3 + 4 (phía API): bạn bè, chặn, nhóm danh bạ, Buzz. Thiết kế §3.2, §3.5.
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { userLocalpart } from "@yc/contracts";
 import { makeTestApp, resetDb, api, registerUser, type TestApp } from "./helpers.ts";
 
 let t: TestApp;
@@ -15,7 +14,7 @@ const contactIds = async (token: string) =>
   (await api(t, "GET", "/v1/contacts", undefined, token)).body.groups.flatMap((g: { contacts: { userId: string }[] }) => g.contacts.map((c) => c.userId));
 
 describe("kết bạn", () => {
-  it("tìm nick chính xác → mời → chấp nhận tạo liên kết hai chiều và lệnh roster tới Prosody", async () => {
+  it("tìm nick chính xác → mời → chấp nhận tạo liên kết hai chiều và báo realtime cho hai bên", async () => {
     const a = await registerUser(t, "alice"), b = await registerUser(t, "bob");
     const found = await api(t, "GET", "/v1/users/lookup?nick=BOB", undefined, a.token);
     expect(found.body.userId).toBe(b.userId);
@@ -26,12 +25,14 @@ describe("kết bạn", () => {
     expect(await contactIds(a.token)).toEqual([]); // chưa chấp nhận: chưa hiện
     const incoming = await api(t, "GET", "/v1/friend-requests?direction=in", undefined, b.token);
     expect(incoming.body.requests).toMatchObject([{ requestId: req.body.requestId, userId: a.userId, nick: "alice" }]);
-    expect(t.xmpp.calls.filter((c) => c.action === "friend-add")).toHaveLength(0);
+    expect((await t.events(b.userId, "event")).map((e) => e.payload.type)).toEqual(["friend.request"]);
+    expect(await t.events(a.userId)).toEqual([]);
 
     expect((await api(t, "POST", `/v1/friend-requests/${req.body.requestId}/accept`, {}, b.token)).status).toBe(204);
     expect(await contactIds(a.token)).toEqual([b.userId]);
     expect(await contactIds(b.token)).toEqual([a.userId]);
-    expect(t.xmpp.calls.find((c) => c.action === "friend-add")!.attrs).toEqual({ a: userLocalpart(a.userId), b: userLocalpart(b.userId) });
+    expect((await t.events(a.userId, "event")).map((e) => e.payload.type)).toEqual(["friend.accepted"]);
+    expect((await t.events(b.userId, "event")).map((e) => e.payload.type)).toEqual(["friend.request", "friend.accepted"]);
   });
 
   it("chỉ người nhận mới chấp nhận/từ chối được; người gửi hủy được; từ chối không tạo liên kết", async () => {
@@ -63,7 +64,7 @@ describe("kết bạn", () => {
     expect((await api(t, "DELETE", `/v1/friends/${b.userId}`, undefined, a.token)).status).toBe(204);
     expect(await contactIds(a.token)).toEqual([]);
     expect(await contactIds(b.token)).toEqual([]);
-    expect(t.xmpp.calls.some((c) => c.action === "friend-remove")).toBe(true);
+    expect((await t.events(b.userId, "event")).map((e) => e.payload.type)).toContain("friend.removed");
   });
 });
 
@@ -81,7 +82,7 @@ describe("chặn", () => {
     expect((await api(t, "GET", "/v1/friend-requests?direction=out", undefined, b.token)).body.requests).toHaveLength(1);
     // A không mời được B khi đang chặn
     expect((await api(t, "POST", "/v1/friend-requests", { toUserId: b.userId }, a.token)).status).toBe(409);
-    t.xmpp.online.add(userLocalpart(a.userId));
+    await t.setPresence(a.userId, "online");
     expect((await api(t, "POST", "/v1/buzz", { toUserId: a.userId }, b.token)).body.error.code).toBe("NOT_FRIENDS");
     expect((await api(t, "DELETE", `/v1/blocks/${b.userId}`, undefined, a.token)).status).toBe(204);
   });
@@ -117,52 +118,54 @@ describe("Buzz", () => {
   it("online → 202; offline và Ẩn → cùng 409 với body giống hệt; giới hạn 1 lần/10 giây mỗi cặp", async () => {
     const a = await registerUser(t, "alice"), b = await registerUser(t, "bob");
     await befriend(a, b);
-    const bLocal = userLocalpart(b.userId);
     const off1 = await api(t, "POST", "/v1/buzz", { toUserId: b.userId }, a.token);
     expect(off1.status).toBe(409);
     t.clock.advance(10_000);
-    t.xmpp.online.add(bLocal);
+    await t.setPresence(b.userId, "busy");
     const ok = await api(t, "POST", "/v1/buzz", { toUserId: b.userId }, a.token);
     expect(ok.status).toBe(202);
     expect(new Date(ok.body.expiresAt).getTime() - t.clock.now().getTime()).toBe(5000);
-    const call = t.xmpp.calls.filter((c) => c.action === "buzz").at(-1)!;
-    expect(call.attrs).toMatchObject({ from: userLocalpart(a.userId), to: bLocal, id: ok.body.buzzId });
+    const sent = (await t.events(b.userId, "buzz")).at(-1)!;
+    expect(sent.payload).toMatchObject({ from: a.userId, id: ok.body.buzzId, expires: ok.body.expiresAt });
     const limited = await api(t, "POST", "/v1/buzz", { toUserId: b.userId }, a.token);
     expect(limited.status).toBe(429);
     t.clock.advance(10_000);
-    t.xmpp.online.delete(bLocal); // Ẩn: Prosody không có phiên available ⇒ giống offline
+    await t.setPresence(b.userId, "invisible"); // Ẩn ⇒ giống hệt offline
     const off2 = await api(t, "POST", "/v1/buzz", { toUserId: b.userId }, a.token);
     expect(off2).toEqual(off1);
+    t.clock.advance(10_000);
+    await t.setPresence(b.userId, "online", 61); // mất nhịp tim quá 60 giây (máy treo/mất mạng) ⇒ offline
+    expect(await api(t, "POST", "/v1/buzz", { toUserId: b.userId }, a.token)).toEqual(off1);
+    expect(await t.events(b.userId, "buzz")).toHaveLength(1);
     // chiều ngược lại có giới hạn riêng
-    t.xmpp.online.add(userLocalpart(a.userId));
+    await t.setPresence(a.userId, "away");
     expect((await api(t, "POST", "/v1/buzz", { toUserId: a.userId }, b.token)).status).toBe(202);
   });
 
-  it("không phải bạn → NOT_FRIENDS; Prosody lỗi → RECIPIENT_UNAVAILABLE (không khẳng định đã rung)", async () => {
+  it("không phải bạn → NOT_FRIENDS; chưa từng online → RECIPIENT_UNAVAILABLE", async () => {
     const a = await registerUser(t, "alice"), b = await registerUser(t, "bob"), c = await registerUser(t, "carol");
     await befriend(a, b);
     expect((await api(t, "POST", "/v1/buzz", { toUserId: c.userId }, a.token)).body.error.code).toBe("NOT_FRIENDS");
-    t.xmpp.fail = true;
     expect((await api(t, "POST", "/v1/buzz", { toUserId: b.userId }, a.token)).body.error.code).toBe("RECIPIENT_UNAVAILABLE");
   });
 
   it("hai Buzz đồng thời cùng cặp: chỉ một được gửi", async () => {
     const a = await registerUser(t, "alice"), b = await registerUser(t, "bob");
     await befriend(a, b);
-    t.xmpp.online.add(userLocalpart(b.userId));
+    await t.setPresence(b.userId, "online");
     const rs = await Promise.all([1, 2, 3].map(() => api(t, "POST", "/v1/buzz", { toUserId: b.userId }, a.token)));
     expect(rs.filter((r) => r.status === 202)).toHaveLength(1);
-    expect(t.xmpp.calls.filter((c) => c.action === "buzz")).toHaveLength(1);
+    expect(await t.events(b.userId, "buzz")).toHaveLength(1);
   });
 
   it("thử lại cùng Idempotency-Key trả lại kết quả cũ, không gửi Buzz lần hai", async () => {
     const a = await registerUser(t, "alice"), b = await registerUser(t, "bob");
     await befriend(a, b);
-    t.xmpp.online.add(userLocalpart(b.userId));
+    await t.setPresence(b.userId, "online");
     const k = { "idempotency-key": "22222222-2222-4222-8222-222222222222" };
     const r1 = await api(t, "POST", "/v1/buzz", { toUserId: b.userId }, a.token, k);
     const r2 = await api(t, "POST", "/v1/buzz", { toUserId: b.userId }, a.token, k);
     expect(r2).toEqual(r1);
-    expect(t.xmpp.calls.filter((c) => c.action === "buzz")).toHaveLength(1);
+    expect(await t.events(b.userId, "buzz")).toHaveLength(1);
   });
 });
