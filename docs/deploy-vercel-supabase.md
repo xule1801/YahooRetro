@@ -151,6 +151,7 @@ npm run cli:prod -- sms-outbox                         # xem mã OTP SMS giả l
 
 | Triệu chứng | Nguyên nhân thường gặp |
 |---|---|
+| Build báo `npm error No workspaces found: --workspace=services/api` | *Root Directory* đang trỏ vào thư mục con → **Settings → Build and Deployment**: để trống *Root Directory*, tắt mọi *Override* của Install/Build/Output, rồi **Redeploy** |
 | `/healthz` trả 500, log có `Missing env …` | Thiếu biến môi trường trên Vercel → thêm biến rồi **Redeploy** |
 | App báo "Không kết nối được máy chủ" | Sai `apiBase` trong `app-config.json`, hoặc Supabase đang tạm dừng |
 | Đăng nhập được nhưng danh bạ báo "đang kết nối lại…" mãi | Supabase Auth đang bật *Allow new users to sign up* hoặc tắt Email provider; secret key sai; chưa chạy `db:push` |
