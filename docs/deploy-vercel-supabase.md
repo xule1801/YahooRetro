@@ -46,22 +46,46 @@ Cả hai gói đều **0 đồng** và không cần thẻ thanh toán. Các con 
 
 ## 2. Tạo bảng, quyền và job dọn dữ liệu (migration)
 
-Chạy trong thư mục dự án trên máy bạn (PowerShell hoặc terminal của VS Code):
+**Không cần nối Supabase với GitHub.** Bảng, quyền và hàm được định nghĩa trong các tệp SQL ở `supabase/migrations/`. Supabase CLI đọc các tệp này trên máy bạn rồi chạy thẳng vào database của project. Chỉ Vercel mới cần nối GitHub (mục 4).
+
+Chạy trong thư mục dự án trên máy bạn (PowerShell hoặc terminal của VS Code). Chọn **một** trong hai cách:
+
+**Cách A: dùng chuỗi kết nối DB (đơn giản nhất, không cần đăng nhập CLI)**
+
+```powershell
+npx supabase@3.5.0 db push --remote="<chuỗi Session pooler, cổng 5432, ở bước 1.4>"
+```
+
+Nếu mật khẩu DB có ký tự đặc biệt (`@ # / : ? %`…), phải mã hóa URL các ký tự đó trong chuỗi (vd `@` → `%40`). Cũng có thể đặt lại mật khẩu chỉ gồm chữ và số: **Project Settings → Database → Reset database password**.
+
+**Cách B: đăng nhập CLI rồi liên kết project**
 
 ```powershell
 npx supabase@3.5.0 login                                 # mở trình duyệt để đăng nhập
 npx supabase@3.5.0 link --project-ref <project-ref>      # hỏi mật khẩu DB ở bước 1.2
-npm run db:push                                          # áp dụng supabase/migrations/*.sql
+npm run db:push                                          # = supabase db push --remote, áp dụng supabase/migrations/*.sql
 ```
 
-Kiểm tra: Dashboard → **Table Editor** → chọn schema `app`, thấy các bảng `users`, `messages`… Mục **Integrations → Cron** có job `zahu-purge` chạy mỗi 15 phút.
+Nếu trình duyệt báo *"Unable to create CLI sign-in"*: tạo token ở **ảnh đại diện → Account preferences → Access Tokens → Generate new token**, rồi chạy `npx supabase@3.5.0 login --token <token>` (hoặc dùng cách A).
+
+Khi CLI hỏi xác nhận, gõ `Y`. Lệnh áp dụng 2 migration: `20261208000001_app_schema.sql` và `20261208000002_realtime_rpc.sql`.
+
+Kiểm tra: Dashboard → **Table Editor** → bấm ô **schema public** ở góc trên bên trái và đổi sang **`app`**. Bạn phải thấy 20 bảng `users`, `messages`… (schema `public` để trống là đúng). Chắc chắn hơn: `npx supabase@3.5.0 migration list --remote` phải hiện cả 2 migration ở cột *remote*. Mục **Integrations → Cron** có job `zahu-purge` chạy mỗi 15 phút.
 Nếu `db:push` báo lỗi ở dòng `CREATE EXTENSION pg_cron`: bật **Integrations → Cron** trong Dashboard rồi chạy lại `npm run db:push`.
 
 ## 3. Hộp thư gửi mã OTP (Gmail)
 
 1. Bật xác minh 2 bước cho tài khoản Gmail dùng để gửi.
 2. <https://myaccount.google.com/apppasswords> → tạo **App password** tên `Zahu` → ghi lại 16 ký tự.
+   Nếu Google báo *"The setting you are looking for is not available for your account"*:
+   - xác minh 2 bước chưa bật, hoặc chỉ dùng khóa bảo mật/passkey → thêm cách xác minh bằng **điện thoại** hoặc **Authenticator**;
+   - tài khoản bật Advanced Protection, hoặc là tài khoản công ty/trường học → dùng một Gmail cá nhân khác, hoặc dùng Brevo bên dưới.
 3. Cấu hình gửi thư (dùng ở bước 4): `YC_SMTP_HOST=smtp.gmail.com`, `YC_SMTP_PORT=465`, `YC_SMTP_SECURE=1`, `YC_SMTP_USER=<gmail>`, `YC_SMTP_PASS=<app password>`, `YC_SMTP_FROM=Zahu!Messenger <gmail>`.
+
+**Thay thế nếu không tạo được App password: Brevo** (gói miễn phí khoảng 300 thư/ngày, không cần tên miền riêng; xem lại giới hạn trên trang giá của Brevo):
+1. Đăng ký ở <https://www.brevo.com> → **Senders, Domains & Dedicated IPs → Senders** → thêm và xác minh địa chỉ email gửi.
+2. **SMTP & API → SMTP** → ghi lại *SMTP login* và tạo *SMTP key*.
+3. Cấu hình: `YC_SMTP_HOST=smtp-relay.brevo.com`, `YC_SMTP_PORT=587`, `YC_SMTP_SECURE=0` (máy chủ tự nâng lên TLS bằng STARTTLS), `YC_SMTP_USER=<SMTP login>`, `YC_SMTP_PASS=<SMTP key>`, `YC_SMTP_FROM=Zahu!Messenger <email đã xác minh>`.
 
 SMS **chưa tích hợp nhà cung cấp thật**. Với `YC_SMS_PROVIDER=fake`, mã chỉ được lưu trong DB, và quản trị viên xem bằng `npm run cli:prod -- sms-outbox`. Hãy bảo người dùng đăng ký bằng **email**.
 

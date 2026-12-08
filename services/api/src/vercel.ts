@@ -16,7 +16,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
   let app;
   try { app = await ready; }
   catch (e) {
-    console.error("init failed:", (e as Error).message);
+    console.error("init failed:", (e as Error).stack ?? (e as Error).message);
     res.statusCode = 500;
     res.setHeader("content-type", "application/json");
     res.end(JSON.stringify({ error: { code: "INTERNAL", message: "Lỗi máy chủ" } }));
