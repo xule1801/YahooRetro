@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="color-scheme" content="light">
+<title>Zahu!Messenger</title>
+<link rel="stylesheet" href="shell.css">
+</head>
+<body>
+  <!-- Thanh quay lại: chỉ hiện ở màn hình chat -->
+  <header id="topbar" hidden>
+    <button id="topbar-back" type="button" aria-label="Quay lại danh bạ">‹ Danh bạ<span id="topbar-badge" class="badge" hidden>0</span></button>
+    <span id="topbar-title"></span>
+    <button id="topbar-close" type="button" aria-label="Đóng cuộc chat này">✕</button>
+  </header>
+  <main id="stage"></main>
+  <div id="banner" role="status" hidden></div>
+  <div id="splash"><img src="logo.svg" alt=""><div>Zahu<span class="bang">!</span>Messenger</div></div>
+  <script type="module" src="shell.js"></script>
+</body>
+</html>

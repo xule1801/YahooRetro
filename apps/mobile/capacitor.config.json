@@ -1,0 +1,19 @@
+{
+  "appId": "local.zahu.messenger",
+  "appName": "Zahu!Messenger",
+  "webDir": "www",
+  "backgroundColor": "#4b1c7d",
+  "android": {
+    "allowMixedContent": false,
+    "captureInput": false,
+    "webContentsDebuggingEnabled": false
+  },
+  "ios": {
+    "contentInset": "never",
+    "limitsNavigationsToAppBoundDomains": false
+  },
+  "plugins": {
+    "Keyboard": { "resize": "body", "resizeOnFullScreen": true },
+    "LocalNotifications": { "iconColor": "#7b3fc4" }
+  }
+}

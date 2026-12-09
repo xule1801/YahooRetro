@@ -114,6 +114,24 @@ Yêu cầu của chủ dự án (kèm 3 ảnh mẫu):
 - Ruling: Tin xem lúc đang Ẩn không bao giờ chuyển thành "đã xem" với người gửi.
 - Đã làm theo yêu cầu (2026-12-09): commit `4fb41d6` và push nhánh `vercel-host`; `db:push` migration `20261209000002_read_receipts.sql` lên Supabase thật (qivlhvxrhjupiuhpoxwq); build bộ cài `apps/windows/dist/ZahuMessenger Setup 0.1.0.exe` (apiBase `https://yahoo-retro.vercel.app`, chưa ký số), test fuse/chống sửa trên exe 5/5. Code API không đổi nên Vercel không cần deploy lại. **Chưa** gộp vào `main`.
 
+## Bản di động Android/iPhone — `apps/mobile` (2026-12-09)
+Yêu cầu: "Phát triển app để cài trên iphone và android, xuất ra file cài trực tiếp". Hướng dẫn cài/build: `docs/mobile.md`.
+
+- Capacitor 9.1 (một WebView). `src/shell.js` thay main process của Electron; mỗi cửa sổ cũ (đăng nhập/danh bạ/chat) là một
+  `<iframe>` nạp **nguyên** `apps/windows/renderer`; `frame-shim.js` tạo `window.yc` nối về shell (thay preload + IPC, vẫn sao chép
+  dữ liệu qua lại như IPC). Lõi `apps/windows/core/chat-core.js` chạy trong WebView (đổi nhỏ: bỏ `Buffer`/`node:crypto`, test cũ vẫn pass).
+- API Vercel không mở CORS → gọi API qua HTTP gốc của hệ điều hành (`CapacitorHttp`, `src/native-fetch.js`, chỉ https). Supabase Realtime/RPC đi thẳng từ WebView. **Không đổi gì phía máy chủ.**
+- Plugin: App (nút Quay lại, tiền/hậu cảnh → kết nối lại), Preferences (cài đặt + token phiên), Haptics (rung khi Buzz/cuộc gọi), Local Notifications (thông báo khi app nằm nền), Keyboard.
+- Android: quyền camera/micro/thông báo/rung; tắt sao lưu đám mây (`allowBackup=false`, `data_extraction_rules.xml`); ký v2 bằng khóa RSA 3072 tự tạo ở `apps/mobile/signing/` (gitignore). iOS: mô tả quyền camera/micro/ảnh trong Info.plist; build .ipa chưa ký bằng GitHub Actions (`.github/workflows/mobile-ios.yml`, macOS).
+- Icon/màn hình chờ vẽ từ `logo.svg` (`npm run icons -w apps/mobile`).
+- Kết quả: `apps/mobile/release/ZahuMessenger-0.1.0.apk` (1,6 MB, minSdk 26, targetSdk 37, `apksigner verify` v2 OK). Cài + mở trên máy ảo Android 15 (Pixel 6): màn hình đăng nhập đúng, đăng nhập sai trả đúng lỗi từ máy chủ thật `yahoo-retro.vercel.app` (đường HTTP gốc hoạt động); cài đè bản build lại thành công. Test đơn vị di động 4/4; E2E di động 4/4 (Edge giả lập 412×915 cảm ứng, API + Supabase local: đăng nhập, danh bạ Online, dải thông báo + nick đậm, chạm mở chat → bên gửi thấy "đã xem", gửi tin/smiley, Buzz rung màn hình, quay lại/đóng chat, đăng xuất nhớ nick); test cũ: contracts/API/client unit đều pass. Ảnh: `docs/screenshots/mobile-*.png`.
+- **Chưa kiểm được**: bản iPhone (cần chạy workflow trên GitHub — phải đẩy code); gọi video/thoại trên điện thoại thật; đăng nhập tài khoản thật trên điện thoại (agent không có tài khoản thật).
+- Ruling: Tin nhắn đến chỉ hiện dải thông báo, không tự chuyển màn hình; Buzz (khi đang ở danh bạ) và cuộc gọi đến thì chuyển sang màn hình chat.
+- Ruling: Chạm một lần vào dòng bạn bè là mở chat (điện thoại không có nhấp đúp); ẩn nút 💬, luôn hiện nút ⋯.
+- Ruling: Token phiên trên điện thoại lưu bằng Preferences (vùng riêng của app, không sao lưu đám mây) thay vì DPAPI; không lưu mật khẩu.
+- Ruling: Build APK trong thư mục tạm ngoài OneDrive (`%LOCALAPPDATA%\ZahuMessenger\stage`) vì Java không chạy trong đường dẫn có dấu và OneDrive khóa tệp.
+- Giới hạn: không có thông báo đẩy khi app bị đóng hẳn (cần FCM/APNs + máy chủ); iPhone cài miễn phí bằng Sideloadly/AltStore phải ký lại mỗi 7 ngày.
+
 ## Việc còn mở (cần người dùng quyết định)
 1. ~~Tên sản phẩm chính thức~~ — đã chốt "Zahu!Messenger" (2026-11-20); còn cần đánh giá rủi ro nhãn hiệu (xem licenses.md).
 2. Nhà cung cấp cloud, tên miền, SMTP, SMS (cần báo giá thật; agent không tạo tài khoản trả phí).
@@ -122,3 +140,4 @@ Yêu cầu của chủ dự án (kèm 3 ảnh mẫu):
 5. Ghim bản phát hành Prosody 13.0.x theo digest.
 6. Rà soát bảo mật độc lập; thử tải trên máy chủ thật.
 7. Cho phép phát hành bản cài nội bộ và gửi mã mời thật.
+8. Bản di động: chạy workflow iPhone trên GitHub; chọn cách phát hành iPhone (Sideloadly miễn phí 7 ngày / Apple Developer 99 USD/năm); thông báo đẩy khi app đóng (FCM/APNs); sao lưu khóa ký `apps/mobile/signing/`.

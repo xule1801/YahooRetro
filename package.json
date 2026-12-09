@@ -4,7 +4,8 @@
   "workspaces": [
     "packages/contracts",
     "services/api",
-    "apps/windows"
+    "apps/windows",
+    "apps/mobile"
   ],
   "scripts": {
     "supabase:start": "npx --yes supabase@3.5.0 start",
@@ -15,12 +16,14 @@
     "cli": "npm run cli -w services/api --",
     "cli:prod": "npm run cli:prod -w services/api --",
     "build:vercel": "npm run build:vercel -w services/api",
-    "test": "npm test -w packages/contracts -w services/api -w apps/windows",
+    "test": "npm test -w packages/contracts -w services/api -w apps/windows -w apps/mobile",
     "test:e2e": "npm run test:e2e -w apps/windows",
     "test:ui": "npm run test:ui -w apps/windows",
     "typecheck": "npm run typecheck -w services/api",
     "client": "npm start -w apps/windows",
     "client:dist": "npm run dist -w apps/windows",
+    "mobile:sync": "npm run sync -w apps/mobile",
+    "mobile:apk": "npm run apk -w apps/mobile",
     "load": "node tests/load/load.mjs",
     "smoke": "node tests/deploy/smoke.mjs"
   },

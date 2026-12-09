@@ -16,6 +16,10 @@
 
 Ngoài phạm vi MVP: chat nhóm, gọi thoại/video, gửi tệp/ảnh, Audibles, macOS/mobile, đăng nhập Facebook/Zalo.
 
+## Điện thoại Android & iPhone
+
+Bản di động (`apps/mobile`, Capacitor) dùng chung lõi chat và giao diện với bản Windows. Tệp cài Android: `npm run mobile:apk` → `apps/mobile/release/ZahuMessenger-<phiên bản>.apk`; tệp iPhone (.ipa) build bằng GitHub Actions rồi cài qua Sideloadly/AltStore. Hướng dẫn cài và build: [docs/mobile.md](docs/mobile.md).
+
 ## Triển khai (Vercel + Supabase, gói miễn phí)
 
 API chạy trên **Vercel**; cơ sở dữ liệu, realtime (tin nhắn, trạng thái, Buzz) và xác thực realtime chạy trên **Supabase**. Không cần tự quản lý máy chủ. Hướng dẫn từng bước: [docs/deploy-vercel-supabase.md](docs/deploy-vercel-supabase.md). Lý do và cách hoạt động: [ADR 003](docs/decisions/003-vercel-supabase.md).
@@ -58,6 +62,7 @@ Kết quả lần chạy cuối: [docs/test-results/README.md](docs/test-results
 | Thư mục | Nội dung |
 |---|---|
 | `apps/windows/` | Client Electron: `main/` (cửa sổ, IPC, Buzz), `core/` (logic phiên, test bằng Node), `renderer/` (giao diện) |
+| `apps/mobile/` | App Android/iPhone (Capacitor): `src/` (vỏ app thay main process), `android/`, `ios/`, `scripts/build-apk.mjs` |
 | `services/api/` | API Fastify (chạy như Vercel Function hoặc tiến trình Node) + CLI quản trị + backup; `scripts/build-vercel.mjs` đóng gói |
 | `supabase/` | Cấu hình Supabase local + migration SQL: schema `app`, RPC tin nhắn, quyền Realtime (RLS), job xóa pg_cron |
 | `packages/contracts/` | Mã lỗi, hằng số, smiley dùng chung |

@@ -1,0 +1,41 @@
+/* Vỏ ứng dụng di động: tràn viền, chừa vùng tai thỏ/thanh trạng thái/thanh điều hướng. */
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #4b1c7d; }
+body {
+  display: flex; flex-direction: column;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  font-family: system-ui, "Segoe UI", Roboto, sans-serif; -webkit-tap-highlight-color: transparent;
+}
+#stage { flex: 1; position: relative; min-height: 0; background: #f8f4fd; }
+#stage.shake { animation: shake .45s linear; }
+@keyframes shake {
+  10% { transform: translateX(-10px); } 20% { transform: translateX(10px); } 30% { transform: translate(-8px, 3px); }
+  40% { transform: translate(8px, -3px); } 50% { transform: translate(-6px, 2px); } 60% { transform: translate(6px, -2px); }
+  70% { transform: translateX(-3px); } 80% { transform: translateX(3px); } 100% { transform: none; }
+}
+iframe.screen { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; background: #fff; }
+iframe.screen[hidden] { display: none; }
+
+#topbar {
+  display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 6px;
+  background: linear-gradient(180deg, #3d1470, #2f0f55); color: #fff;
+}
+#topbar[hidden] { display: none; }
+#topbar button { background: none; border: 0; color: #fff; font: inherit; font-size: 16px; padding: 10px 8px; cursor: pointer; }
+#topbar-title { flex: 1; min-width: 0; text-align: center; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.badge { background: #d63b3b; color: #fff; border-radius: 9px; padding: 0 6px; font-size: 12px; margin-left: 6px; }
+.badge[hidden] { display: none; }
+
+#banner {
+  position: fixed; left: 10px; right: 10px; top: calc(env(safe-area-inset-top) + 8px); z-index: 50;
+  background: #2f0f55f0; color: #fff; padding: 12px 14px; border-radius: 10px; box-shadow: 0 6px 20px #0006;
+  font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer;
+}
+#banner.buzz { background: #c2185bf2; font-weight: 800; }
+#banner[hidden] { display: none; }
+
+#splash { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 12px; background: #f8f4fd; color: #4b1c7d;
+  font-weight: 800; font-style: italic; font-size: 22px; z-index: 100; }
+#splash img { width: 110px; height: 110px; }
+#splash .bang { color: #ffcc00; }
+@media (prefers-reduced-motion: reduce) { #stage.shake { animation: none; } }
