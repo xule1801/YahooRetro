@@ -5,6 +5,9 @@
 //      - Java/Gradle trên Windows không chạy được trong đường dẫn có dấu ("Tài liệu");
 //      - OneDrive khóa tệp vừa ghi khi đồng bộ → Gradle báo "unreadable inputs"/"Unable to delete directory";
 //   4) release/ZahuMessenger-<phiên bản>.apk + mã SHA-256.
+// Chế độ CHỈ ĐỂ TEST: YC_MOBILE_TEST_API_BASE=http://127.0.0.1:<cổng> → bản debug trỏ tới API local, cho phép http tới 127.0.0.1
+// (dùng với `adb reverse tcp:<cổng> tcp:<cổng>` và tcp:54321 của Supabase local) → release/ZahuMessenger-test-local.apk.
+// Không bao giờ phát bản này cho người dùng.
 // Cần: JDK 21 (tự dùng JDK đi kèm Android Studio nếu chưa đặt JAVA_HOME) và Android SDK (ANDROID_HOME hoặc %LOCALAPPDATA%\Android\Sdk).
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync, copyFileSync, readFileSync, cpSync, rmSync } from "node:fs";
@@ -18,6 +21,8 @@ const ANDROID = join(ROOT, "android");
 const SIGNING = join(ROOT, "signing");
 const WIN = process.platform === "win32";
 const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
+const TEST_API = process.env.YC_MOBILE_TEST_API_BASE || null;
+if (TEST_API && !/^http:\/\/127\.0\.0\.1:\d+$/.test(TEST_API)) { console.error("YC_MOBILE_TEST_API_BASE chỉ nhận http://127.0.0.1:<cổng>"); process.exit(1); }
 
 function run(cmd, args, opts = {}, shown = args.join(" ")) {
   console.log(`> ${basename(cmd)} ${shown}`);
@@ -69,11 +74,16 @@ const S_SIGNING = join(STAGE, "apps", "mobile", "signing");
 rmSync(S_SIGNING, { recursive: true, force: true });
 cpSync(SIGNING, S_SIGNING, { recursive: true });
 writeFileSync(join(S_ANDROID, "local.properties"), `sdk.dir=${sdk.replace(/\\/g, "/")}\n`);
+if (TEST_API) {
+  // Bản test: cho phép http (chỉ dùng tới 127.0.0.1 qua adb reverse). Chỉ sửa bản sao trong thư mục tạm.
+  const mf = join(S_ANDROID, "app", "src", "main", "AndroidManifest.xml");
+  writeFileSync(mf, readFileSync(mf, "utf8").replace("<application", '<application android:usesCleartextTraffic="true"'));
+}
 console.log(`(build tại ${S_ANDROID})`);
 try {
   // Chạy Gradle wrapper bằng java trực tiếp (gradlew.bat cần cmd).
   const r = spawnSync(bin("java"), ["-Dfile.encoding=UTF-8", "-Dorg.gradle.appname=gradlew", "-classpath", join(S_ANDROID, "gradle", "wrapper", "gradle-wrapper.jar"),
-    "org.gradle.wrapper.GradleWrapperMain", "assembleRelease", "--no-daemon"], { cwd: S_ANDROID, env, stdio: "inherit" });
+    "org.gradle.wrapper.GradleWrapperMain", TEST_API ? "assembleDebug" : "assembleRelease", "--no-daemon"], { cwd: S_ANDROID, env, stdio: "inherit" });
   if (r.status !== 0) { console.error(`Gradle lỗi (mã ${r.status})`); process.exitCode = 1; }
 } finally {
   rmSync(S_SIGNING, { recursive: true, force: true }); // không để khóa ký nằm lại ở thư mục tạm
@@ -81,12 +91,19 @@ try {
 if (process.exitCode) process.exit(process.exitCode);
 
 // ---- 4) kết quả
-const apk = join(S_ANDROID, "app", "build", "outputs", "apk", "release", "app-release.apk");
+const apk = TEST_API ? join(S_ANDROID, "app", "build", "outputs", "apk", "debug", "app-debug.apk")
+  : join(S_ANDROID, "app", "build", "outputs", "apk", "release", "app-release.apk");
 if (!existsSync(apk)) { console.error("Không thấy app-release.apk (có thể chưa ký được — kiểm tra signing/keystore.properties)."); process.exit(1); }
 mkdirSync(join(ROOT, "release"), { recursive: true });
-const name = `ZahuMessenger-${pkg.version}.apk`;
+const name = TEST_API ? "ZahuMessenger-test-local.apk" : `ZahuMessenger-${pkg.version}.apk`;
 const out = join(ROOT, "release", name);
 copyFileSync(apk, out);
 const sha = createHash("sha256").update(readFileSync(out)).digest("hex");
 writeFileSync(out + ".sha256", `${sha}  ${name}\n`);
 console.log(`\nXong: ${out}\nSHA-256: ${sha}`);
+if (TEST_API) {
+  // Trả www/ và assets Android về bản thật để lần build/sync sau không lẫn bản test.
+  const clean = { ...env, YC_MOBILE_TEST_API_BASE: "" };
+  run("npm", ["run", "build:web"], { cwd: ROOT, env: clean });
+  run("npx", ["cap", "copy", "android"], { cwd: ROOT, env: clean });
+}

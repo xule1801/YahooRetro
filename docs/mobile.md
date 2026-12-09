@@ -76,6 +76,14 @@ npm run test:e2e -w apps/mobile   # E2E: chạy app trong Edge giả lập đi�
 npm run icons -w apps/mobile      # vẽ lại icon/màn hình chờ từ apps/windows/renderer/logo.svg
 ```
 
+Thử trên máy ảo/điện thoại Android với máy chủ **local** (không đụng dữ liệu thật) — bản debug, không phát cho người dùng:
+
+```bash
+YC_MOBILE_TEST_API_BASE=http://127.0.0.1:18090 npm run apk -w apps/mobile   # → release/ZahuMessenger-test-local.apk
+adb reverse tcp:18090 tcp:18090 && adb reverse tcp:54321 tcp:54321          # API local + Supabase local
+```
+(Gỡ bản phát hành trước khi cài bản test vì khác chữ ký.)
+
 - Cần Android Studio (dùng JDK đi kèm) và Android SDK. Script tự chép dự án ra `%LOCALAPPDATA%\ZahuMessenger\stage` để build
   (Java không chạy được trong đường dẫn có dấu "Tài liệu", và OneDrive khóa tệp đang đồng bộ).
 - **Khóa ký** tạo tự động lần đầu ở `apps/mobile/signing/` (không commit). **Phải sao lưu thư mục này** ở nơi an toàn:
