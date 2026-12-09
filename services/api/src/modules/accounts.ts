@@ -10,6 +10,7 @@ import { addMs, DAY } from "../clock.ts";
 import { AppError } from "../errors.ts";
 import { hmac, randomOtp, randomToken, safeEqualHex, sha256 } from "../crypto.ts";
 import { hashInvite, inviteIsUsable } from "./invites.ts";
+import { avatarVersion } from "./media.ts";
 import { notifyEvent } from "../realtime.ts";
 
 const RESERVED = new Set(["admin", "administrator", "root", "system", "support", "appsvc", "yahoo", "yahoochat",
@@ -247,8 +248,8 @@ export function accountRoutes(app: FastifyInstance, deps: Deps) {
   // ---- Tài khoản của tôi ----
   app.get("/v1/me", async (req) => {
     const me = await authenticate(deps, req);
-    const u = (await db.query("SELECT id, nick, email, phone FROM app.users WHERE id=$1", [me.userId])).rows[0];
-    return { userId: u.id, nick: u.nick, channel: u.email ? "email" : "phone" };
+    const u = (await db.query("SELECT u.id, u.nick, u.email, u.phone, a.updated_at AS avatar_at FROM app.users u LEFT JOIN app.avatars a ON a.user_id=u.id WHERE u.id=$1", [me.userId])).rows[0];
+    return { userId: u.id, nick: u.nick, channel: u.email ? "email" : "phone", avatarVersion: avatarVersion(u.avatar_at) };
   });
 
   app.put("/v1/me/password", async (req, reply) => {

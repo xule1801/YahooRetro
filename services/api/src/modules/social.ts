@@ -9,6 +9,7 @@ import { addMs } from "../clock.ts";
 import { AppError } from "../errors.ts";
 import { notify, notifyEvent } from "../realtime.ts";
 import { authenticate } from "./accounts.ts";
+import { avatarVersion } from "./media.ts";
 
 const IdParam = z.object({ id: z.uuid() });
 const UserParam = z.object({ userId: z.uuid() });
@@ -160,12 +161,13 @@ export function socialRoutes(app: FastifyInstance, deps: Deps) {
     const me = await authenticate(deps, req);
     const groups = (await db.query("SELECT id, name, is_default FROM app.contact_groups WHERE user_id=$1 ORDER BY is_default DESC, lower(name)", [me.userId])).rows;
     const contacts = (await db.query(
-      `SELECT f.group_id, u.id, u.nick FROM app.friendships f JOIN app.users u ON u.id=f.friend_id
+      `SELECT f.group_id, u.id, u.nick, a.updated_at AS avatar_at FROM app.friendships f JOIN app.users u ON u.id=f.friend_id
+       LEFT JOIN app.avatars a ON a.user_id=u.id
        WHERE f.user_id=$1 AND u.disabled_at IS NULL ORDER BY lower(u.nick)`, [me.userId])).rows;
     return {
       groups: groups.map((g) => ({
         groupId: g.id, name: g.name, isDefault: g.is_default,
-        contacts: contacts.filter((c) => c.group_id === g.id).map((c) => ({ userId: c.id, nick: c.nick })),
+        contacts: contacts.filter((c) => c.group_id === g.id).map((c) => ({ userId: c.id, nick: c.nick, avatarVersion: avatarVersion(c.avatar_at) })),
       })),
     };
   });

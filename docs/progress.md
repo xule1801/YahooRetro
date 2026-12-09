@@ -63,6 +63,39 @@ Yêu cầu của chủ dự án: triển khai trên Vercel, mọi DB/server dùn
 - Ruling: Buzz chỉ giao khi người nhận gửi nhịp tim trong 60 giây gần nhất. Client gửi nhịp tim mỗi 25 giây.
 - Chưa làm (cần chủ dự án): tạo tài khoản Supabase/Vercel, đẩy nhánh lên GitHub, deploy theo hướng dẫn, build bản cài với `apiBase` thật.
 
+## Nhánh `vercel-host` — 5 tính năng giao diện mới (2026-12-09)
+Yêu cầu của chủ dự án (kèm 6 ảnh mẫu): ảnh đại diện, icon ngủ khi đăng xuất, định dạng chữ, gửi ảnh, gọi video.
+
+| # | Tính năng | Cách làm |
+|---|---|---|
+| 1 | Ảnh đại diện | Góc trên trái danh bạ (bấm để đổi), ảnh nhỏ trên từng dòng bạn bè, ảnh 96 px ở cột phải cửa sổ chat ngang khung lịch sử. Cài đặt → "Hình đại diện" (chọn/xóa). Client cắt vuông giữa ảnh, thu về **256×256** JPEG; API `PUT /v1/me/avatar` kiểm tra lại đúng 256×256 |
+| 2 | Icon đang ngủ | `renderer/logo-sleep.svg` + `assets/icon-sleep.png` (vẽ mới, mắt nhắm, Zzz, trăng khuyết) cho màn hình đăng nhập và icon cửa sổ đăng nhập (chưa đăng nhập / sau khi đăng xuất) |
+| 3 | Kiểu chữ | Nút **T** mở thanh định dạng: Đậm/Nghiêng/Gạch chân, màu, phông (9 phông có sẵn trên Windows), cỡ (8–24). Áp cho ô soạn và tin gửi đi; người nhận thấy đúng kiểu. Lưu vào `settings.json` (`textStyle`) làm mặc định cho mọi cửa sổ chat sau |
+| 4 | Gửi ảnh | Nút ảnh, dán (Ctrl+V) hoặc kéo thả. Client thu nhỏ vào khung **640×480** (giữ tỉ lệ), luôn mã hóa lại (bỏ EXIF/GPS). API `POST /v1/messages/image` kiểm tra lại kích thước. Ảnh hiện ngay trong khung chat, bấm để phóng to |
+| 5 | Gọi video/thoại | Thanh nút tròn "Video Call" / "Voice Call" dưới tiêu đề. WebRTC ngang hàng; tín hiệu qua RPC `yc_call_signal` + Realtime. Đổ chuông, Nghe/Từ chối, tắt micro/camera, kết thúc, cuộc gọi nhỡ, máy bận, tự bật cửa sổ chat khi có cuộc gọi đến |
+
+- Migration mới: `supabase/migrations/20261209000001_avatar_image_style_call.sql` (đã áp dụng trên Supabase local; **chưa** chạy `db:push` lên project thật).
+- Kết quả kiểm thử (Supabase local):
+
+  | Bộ test | Kết quả |
+  |---|---|
+  | contracts | 8/8 |
+  | API (thêm `media.test.ts`: avatar, ảnh, kiểu chữ, tín hiệu gọi) | 47/47 |
+  | `tsc` | sạch |
+  | client unit | 25/25 |
+  | E2E hai client | 11/11 |
+  | UI Electron (thêm `features.e2e` 7 test và `call.e2e` 3 test chạy **hai** app Electron gọi video thật bằng camera giả lập) | 29/29 |
+  | Bundle Vercel | build OK |
+- Ruling: Ảnh (avatar + ảnh chat) lưu trong Postgres (`app.avatars`, `app.message_images`), không dùng Supabase Storage — một nơi sao lưu, ảnh chat tự xóa theo tin (ON DELETE CASCADE) bằng job 30 ngày có sẵn. Nếu sai: DB 500 MB của gói Free đầy nhanh nếu gửi rất nhiều ảnh → chuyển sang Storage.
+- Ruling: Ảnh chat gửi qua API (không qua RPC) để server đọc được kích thước thật; payload Realtime chỉ có thông tin ảnh (Realtime giới hạn kích thước tin), dữ liệu ảnh tải riêng bằng `yc_message_image` khi hiển thị. Client giữ tối đa 80 ảnh trong bộ nhớ.
+- Ruling: Kiểu chữ là **một** mặc định chung cho mọi cửa sổ chat (đổi ở cửa sổ nào cũng lưu làm mặc định), không lưu riêng theo từng người bạn. Nếu sai: thêm khóa theo userId trong `textStyle`.
+- Ruling: Thêm cả nút **Voice Call** (ảnh mẫu số 6 có cả hai nút; cùng một luồng WebRTC).
+- Ruling: STUN mặc định `stun:stun.l.google.com:19302`, không có TURN (TURN thường mất phí). Hệ quả: mạng chặn kết nối trực tiếp không gọi được; hai máy biết địa chỉ IP của nhau khi gọi (đặc điểm của WebRTC ngang hàng). Đổi bằng `iceServers` trong `app-config.json`.
+- Ruling: Quyền camera/micro chỉ được cấp cho **cửa sổ chat đang có cuộc gọi** (main kiểm tra `activeCall`); ngoài cuộc gọi vẫn bị từ chối như trước (test bảo mật số 5 + test cuộc gọi kiểm tra cả hai chiều).
+- Ruling: Mỗi lúc một cuộc gọi; có cuộc gọi khác đến khi đang gọi → tự trả "bận". Không ghi lại cuộc gọi vào lịch sử server.
+- Ruling: Góc trên trái danh bạ đổi logo thành ảnh đại diện của mình (theo ảnh mẫu 1); logo vẫn ở cửa sổ chat, icon cửa sổ và màn hình đăng nhập.
+- Chưa làm (cần chủ dự án): `npm run db:push` lên Supabase thật, đẩy code để Vercel build lại, build lại bộ cài Windows. Agent không commit/đẩy code vì chưa được yêu cầu.
+
 ## Việc còn mở (cần người dùng quyết định)
 1. ~~Tên sản phẩm chính thức~~ — đã chốt "Zahu!Messenger" (2026-11-20); còn cần đánh giá rủi ro nhãn hiệu (xem licenses.md).
 2. Nhà cung cấp cloud, tên miền, SMTP, SMS (cần báo giá thật; agent không tạo tài khoản trả phí).

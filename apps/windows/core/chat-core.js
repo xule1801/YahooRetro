@@ -7,8 +7,18 @@ import { EventEmitter } from "node:events";
 import { randomUUID } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import { presenceForMode, presenceFromMetas, MessageStore, assertSecureEndpoint } from "./model.js";
+import { imageInfo, cleanStyle, Media, CallSignal } from "../renderer/vendor/contracts.js";
 
 const HEARTBEAT_MS = 25_000; // server coi offline sau 60 giây không có nhịp tim (Buzz)
+const IMAGE_CACHE_MAX = 80; // số ảnh chat giữ trong bộ nhớ (tải lại từ server khi cần)
+
+const toB64 = (u8) => Buffer.from(u8).toString("base64");
+const dataUrl = (mime, b64) => `data:${mime};base64,${b64}`;
+/** Bộ đệm LRU đơn giản trên Map (thứ tự chèn). */
+function lruSet(map, key, value, max) {
+  map.delete(key); map.set(key, value);
+  while (map.size > max) map.delete(map.keys().next().value);
+}
 
 export class ApiError extends Error {
   constructor(status, body) {
@@ -33,6 +43,9 @@ export class ChatCore extends EventEmitter {
     this.friendChannels = new Map(); // userId → RealtimeChannel presence:<userId>
     this.heartbeatTimer = null;
     this.presenceKey = randomUUID(); // mỗi máy/phiên một khóa presence
+    this.avatars = new Map(); // userId → {version, url}
+    this.images = new Map(); // originId → data URL (LRU)
+    this.outImages = new Map(); // originId → base64 của ảnh đang chờ gửi (để gửi lại khi có mạng)
   }
 
   // ------------------------------------------------------------- HTTP API
@@ -84,9 +97,43 @@ export class ChatCore extends EventEmitter {
     await this.disconnect();
     try { await sb?.auth.signOut({ scope: "local" }); } catch { /* */ }
     this.token = null; this.me = null; this.messages.clear(); this.presence.clear();
+    this.avatars.clear(); this.images.clear(); this.outImages.clear();
   }
   async changeNick(nick) { const r = await this.api("PUT", "/v1/me/nick", { nick }); this.me.nick = r.nick; this.emit("me", this.me); return r; }
   changePassword(currentPassword, newPassword) { return this.api("PUT", "/v1/me/password", { currentPassword, newPassword }); }
+
+  // ------------------------------------------------------------- Ảnh đại diện
+  /** bytes: JPEG/PNG đúng 256×256 (renderer đã cắt/thu nhỏ). */
+  async setAvatar(bytes) {
+    const u8 = new Uint8Array(bytes);
+    const info = imageInfo(u8);
+    if (!info || info.width !== Media.AVATAR_SIZE || info.height !== Media.AVATAR_SIZE) throw new Error(`Ảnh đại diện phải là ảnh ${Media.AVATAR_SIZE}×${Media.AVATAR_SIZE}`);
+    if (u8.length > Media.AVATAR_MAX_BYTES) throw new Error("Ảnh đại diện quá lớn");
+    const b64 = toB64(u8);
+    const r = await this.api("PUT", "/v1/me/avatar", { data: b64 });
+    this.me.avatarVersion = r.avatarVersion;
+    this.avatars.set(this.me.userId, { version: r.avatarVersion, url: dataUrl(info.mime, b64) });
+    this.emit("me", this.me);
+    return r;
+  }
+  async removeAvatar() {
+    await this.api("DELETE", "/v1/me/avatar");
+    this.me.avatarVersion = null; this.avatars.delete(this.me.userId);
+    this.emit("me", this.me);
+  }
+  /** Ảnh đại diện dạng data URL (null nếu chưa đặt). Đệm theo phiên bản; đổi ảnh → phiên bản mới → tải lại. */
+  async avatarUrl(userId) {
+    const version = userId === this.me?.userId ? this.me.avatarVersion : this.contactById(userId)?.avatarVersion;
+    if (!version) return null;
+    const hit = this.avatars.get(userId);
+    if (hit?.version === version) return hit.url;
+    try {
+      const r = await this.api("GET", `/v1/users/${userId}/avatar`);
+      const url = dataUrl(r.mime, r.data);
+      this.avatars.set(userId, { version: r.avatarVersion ?? version, url });
+      return url;
+    } catch (e) { if (e.status === 404) return null; throw e; }
+  }
 
   // ------------------------------------------------------------- Danh bạ
   async refreshContacts() {
@@ -243,17 +290,23 @@ export class ChatCore extends EventEmitter {
       return;
     }
     if (event === "event") return this.onServerEvent(p?.type);
+    if (event === "call") {
+      if (typeof p?.from === "string" && typeof p.callId === "string" && CallSignal.includes(p.kind)) {
+        this.emit("call-signal", { from: p.from, callId: p.callId, kind: p.kind, data: p.data ?? {}, self: p.self === true, peer: p.peer });
+      }
+    }
   }
   /** Tin đến trực tiếp (realtime). Tin của chính mình gửi từ máy khác cũng tới đây (đồng bộ nhiều máy). */
   onMessage(p) {
     if (!p?.id || !p.originId || typeof p.body !== "string") return;
     const ts = Date.parse(p.ts);
+    const extra = messageExtra(p.kind, p.style, p.image);
     if (p.from === this.me?.userId) {
-      const { msg, added } = this.messages.upsert({ peer: p.to, originId: p.originId, stanzaId: p.id, dir: "out", body: p.body, ts, status: "stored" }, this.now());
+      const { msg, added } = this.messages.upsert({ peer: p.to, originId: p.originId, stanzaId: p.id, dir: "out", body: p.body, ts, status: "stored", ...extra }, this.now());
       if (msg) this.emit(added ? "message" : "message-status", { ...msg });
       return;
     }
-    const { msg, added } = this.messages.upsert({ peer: p.from, originId: p.originId, stanzaId: p.id, dir: "in", body: p.body, ts, status: "delivered" }, this.now());
+    const { msg, added } = this.messages.upsert({ peer: p.from, originId: p.originId, stanzaId: p.id, dir: "in", body: p.body, ts, status: "delivered", ...extra }, this.now());
     if (added) {
       this.emit("message", { ...msg });
       this.emit("incoming-message", { peer: p.from }); // chỉ tin đến trực tiếp (không phải đồng bộ lịch sử) → có thể bật cửa sổ chat
@@ -280,21 +333,53 @@ export class ChatCore extends EventEmitter {
 
   // ------------------------------------------------------------- Tin nhắn
   conversation(userId) { return this.messages.list(userId).map((m) => ({ ...m })); }
-  async sendMessage(userId, text) {
+  /** style: kiểu chữ của người gửi (phông, cỡ, màu, đậm/nghiêng/gạch chân) — người nhận thấy đúng kiểu này. */
+  async sendMessage(userId, text, style = null) {
     const body = String(text).slice(0, 4000);
     if (!body.trim()) throw new Error("Tin nhắn trống");
     const contact = this.contactById(userId);
     if (!contact) throw new ApiError(403, { error: { code: "NOT_FRIENDS", message: "Chỉ nhắn được cho bạn bè" } });
     const originId = randomUUID();
-    const { msg } = this.messages.upsert({ peer: userId, originId, dir: "out", body, status: "sending" }, this.now());
+    const { msg } = this.messages.upsert({ peer: userId, originId, dir: "out", body, status: "sending", kind: "text", style: cleanStyle(style) }, this.now());
     this.emit("message", { ...msg });
     await this.transmit(msg);
     return { ...msg };
   }
-  /** Gửi qua RPC; kết quả là xác nhận "đã lưu" kèm giờ server. Lỗi mạng: giữ "sending", gửi lại khi kết nối lại. */
+  /** Gửi ảnh (renderer đã thu nhỏ về tối đa 640×480). Kiểm tra lại ở đây và ở server. */
+  async sendImage(userId, bytes, caption = "") {
+    const u8 = new Uint8Array(bytes);
+    const info = imageInfo(u8);
+    if (!info) throw new Error("Chỉ gửi được ảnh JPEG hoặc PNG");
+    if (info.width > Media.IMAGE_MAX_WIDTH || info.height > Media.IMAGE_MAX_HEIGHT) throw new Error(`Ảnh tối đa ${Media.IMAGE_MAX_WIDTH}×${Media.IMAGE_MAX_HEIGHT}`);
+    if (u8.length > Media.IMAGE_MAX_BYTES) throw new Error("Ảnh quá lớn");
+    if (!this.contactById(userId)) throw new ApiError(403, { error: { code: "NOT_FRIENDS", message: "Chỉ nhắn được cho bạn bè" } });
+    const originId = randomUUID();
+    const b64 = toB64(u8);
+    this.outImages.set(originId, b64);
+    lruSet(this.images, originId, dataUrl(info.mime, b64), IMAGE_CACHE_MAX);
+    const image = { mime: info.mime, width: info.width, height: info.height, bytes: u8.length };
+    const { msg } = this.messages.upsert({ peer: userId, originId, dir: "out", body: String(caption ?? "").slice(0, Media.CAPTION_MAX_CHARS), status: "sending", kind: "image", image }, this.now());
+    this.emit("message", { ...msg });
+    await this.transmit(msg);
+    return { ...msg };
+  }
+  /** Ảnh của một tin (data URL). Tải từ server khi chưa có trong bộ đệm. */
+  async messageImage(peer, originId) {
+    const hit = this.images.get(originId);
+    if (hit) { lruSet(this.images, originId, hit, IMAGE_CACHE_MAX); return hit; }
+    const m = this.messages.find(peer, originId);
+    if (!m || m.kind !== "image" || !m.stanzaId || !this.sb) return null;
+    const { data, error } = await this.sb.rpc("yc_message_image", { p_id: m.stanzaId });
+    if (error) return null;
+    const url = dataUrl(data.mime, data.data);
+    lruSet(this.images, originId, url, IMAGE_CACHE_MAX);
+    return url;
+  }
+  /** Gửi lên server; kết quả là xác nhận "đã lưu" kèm giờ server. Lỗi mạng: giữ "sending", gửi lại khi kết nối lại. */
   async transmit(m) {
+    if (m.kind === "image") return this.transmitImage(m);
     if (!this.sb || !this.online) return;
-    const { data, error } = await this.sb.rpc("yc_send_message", { p_to: m.peer, p_origin_id: m.originId, p_body: m.body });
+    const { data, error } = await this.sb.rpc("yc_send_message", { p_to: m.peer, p_origin_id: m.originId, p_body: m.body, ...(m.style ? { p_style: m.style } : {}) });
     if (error) {
       if (error.message === "NOT_FRIENDS") this.updateStatus(m.peer, m.originId, "failed", "Không còn là bạn bè");
       else if (error.message === "INVALID_INPUT") this.updateStatus(m.peer, m.originId, "failed", "Không gửi được");
@@ -304,6 +389,21 @@ export class ChatCore extends EventEmitter {
     this.messages.upsert({ peer: m.peer, originId: m.originId, stanzaId: data.id, ts: Date.parse(data.ts), status: "stored" }, this.now());
     const cur = this.messages.find(m.peer, m.originId);
     if (cur) this.emit("message-status", { ...cur });
+  }
+  async transmitImage(m) {
+    const data = this.outImages.get(m.originId);
+    if (!data) { this.updateStatus(m.peer, m.originId, "failed", "Ảnh không còn trong bộ nhớ"); return; }
+    try {
+      const r = await this.api("POST", "/v1/messages/image", { toUserId: m.peer, originId: m.originId, data, ...(m.body ? { caption: m.body } : {}) });
+      this.outImages.delete(m.originId);
+      this.messages.upsert({ peer: m.peer, originId: m.originId, stanzaId: r.id, ts: Date.parse(r.ts), status: "stored" }, this.now());
+      const cur = this.messages.find(m.peer, m.originId);
+      if (cur) this.emit("message-status", { ...cur });
+    } catch (e) {
+      if (e.status === 0) return; // mất mạng: gửi lại khi kết nối lại
+      this.outImages.delete(m.originId);
+      this.updateStatus(m.peer, m.originId, "failed", e.code === "NOT_FRIENDS" ? "Không còn là bạn bè" : e.message);
+    }
   }
   /** Gửi lại tin chưa được server xác nhận, giữ nguyên originId → server không lưu bản trùng. */
   async resendPending() {
@@ -322,7 +422,7 @@ export class ChatCore extends EventEmitter {
         const peer = out ? r.recipient_id : r.sender_id;
         const { msg, added } = this.messages.upsert({
           peer, originId: r.origin_id, stanzaId: r.id, dir: out ? "out" : "in", body: r.body, ts: Date.parse(r.ts),
-          status: out ? (r.delivered ? "delivered" : "stored") : "delivered",
+          status: out ? (r.delivered ? "delivered" : "stored") : "delivered", ...messageExtra(r.kind, r.style, r.image),
         }, this.now());
         if (added && msg) this.emit("message", { ...msg });
         if (!out && !r.delivered) toAck.push(r.id);
@@ -345,4 +445,26 @@ export class ChatCore extends EventEmitter {
       throw e;
     }
   }
+
+  // ------------------------------------------------------------- Cuộc gọi (tín hiệu WebRTC qua server)
+  /** kind: invite | accept | decline | cancel | busy | end | ice. data: SDP/ICE (không lưu ở server). */
+  async callSignal(userId, callId, kind, data = {}) {
+    if (!CallSignal.includes(kind)) throw new Error("Tín hiệu không hợp lệ");
+    if (!this.sb) throw new ApiError(0, { error: { code: "NETWORK", message: "Chưa kết nối máy chủ" } });
+    const { error } = await this.sb.rpc("yc_call_signal", { p_to: userId, p_call_id: callId, p_kind: kind, p_data: { ...data, device: this.presenceKey } });
+    if (error) {
+      if (error.message === "UNAUTHENTICATED") this.api("GET", "/v1/me").catch(() => {});
+      throw new ApiError(error.message === "NOT_FRIENDS" ? 403 : 400, { error: { code: error.message, message: error.message === "NOT_FRIENDS" ? "Chỉ gọi được cho bạn bè" : "Không gửi được tín hiệu cuộc gọi" } });
+    }
+  }
+  /** Khóa riêng của máy này (để bỏ qua tín hiệu "self" do chính máy này gửi). */
+  deviceId() { return this.presenceKey; }
+}
+
+/** Trường bổ sung của tin (loại, kiểu chữ, thông tin ảnh) — dữ liệu từ máy khác: chuẩn hóa lại. */
+function messageExtra(kind, style, image) {
+  if (kind === "image" && image && Number.isInteger(image.width) && Number.isInteger(image.height)) {
+    return { kind: "image", image: { mime: image.mime === "image/png" ? "image/png" : "image/jpeg", width: image.width, height: image.height, bytes: image.bytes } };
+  }
+  return { kind: "text", style: cleanStyle(style) };
 }

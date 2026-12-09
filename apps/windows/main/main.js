@@ -4,15 +4,18 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { existsSync, readFileSync, writeFileSync, unlinkSync, mkdirSync } from "node:fs";
 import { ChatCore } from "../core/chat-core.js";
-import { decideBuzzEffect, decideIncomingMessage, mergeSettings } from "../core/model.js";
+import { decideBuzzEffect, decideIncomingMessage, mergeSettings, normalizeTextStyle } from "../core/model.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const RENDERER = join(HERE, "../renderer");
 const ICON = join(HERE, "../assets/icon.png"); // icon cửa sổ/taskbar (kết xuất từ renderer/logo.svg)
+const ICON_SLEEP = join(HERE, "../assets/icon-sleep.png"); // chưa đăng nhập / đã đăng xuất: mặt cười đang ngủ (renderer/logo-sleep.svg)
 if (process.env.YC_USER_DATA) { mkdirSync(process.env.YC_USER_DATA, { recursive: true }); app.setPath("userData", process.env.YC_USER_DATA); }
 // Bản cài dùng đúng appId của bộ cài (khớp lối tắt Start Menu → taskbar lấy đúng icon).
 // Bản dev/test chạy bằng electron.exe (icon nguyên tử) dùng ID riêng để Windows không gộp chung nút taskbar và nhớ nhầm icon.
 app.setAppUserModelId(app.isPackaged ? "local.zahu.messenger" : "local.zahu.messenger.dev");
+// Chỉ cho test tự động: camera/micro giả lập (YC_FAKE_MEDIA=1). Quyền vẫn do setPermissionRequestHandler bên dưới quyết định.
+if (process.env.YC_FAKE_MEDIA === "1") app.commandLine.appendSwitch("use-fake-device-for-media-stream");
 
 // ---------------------------------------------------------------- Cài đặt & phiên
 const settingsFile = () => join(app.getPath("userData"), "settings.json");
@@ -21,6 +24,10 @@ const sessionFile = () => join(app.getPath("userData"), "session.bin");
 let APP_CONFIG = {};
 try { APP_CONFIG = JSON.parse(readFileSync(join(HERE, "../app-config.json"), "utf8")); } catch { /* dùng mặc định */ }
 const BUILD_DEFAULTS = APP_CONFIG.apiBase ? { apiBase: APP_CONFIG.apiBase } : {};
+// Máy chủ STUN/TURN cho cuộc gọi (WebRTC). Mặc định STUN công cộng miễn phí; muốn gọi qua mạng chặn kết nối trực tiếp
+// thì thêm máy chủ TURN vào app-config.json ("iceServers"). YC_ICE_SERVERS=none: không dùng (test trên một máy).
+const ICE_SERVERS = process.env.YC_ICE_SERVERS === "none" ? []
+  : Array.isArray(APP_CONFIG.iceServers) ? APP_CONFIG.iceServers : [{ urls: "stun:stun.l.google.com:19302" }];
 let settings = mergeSettings({}, process.env, BUILD_DEFAULTS);
 function loadSettings() {
   let saved = {};
@@ -49,6 +56,7 @@ function createCore() {
   }
   core.on("buzz", onBuzz);
   core.on("incoming-message", onIncomingMessage);
+  core.on("call-signal", onCallSignal);
   core.on("session-expired", () => logout("Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại."));
   return core;
 }
@@ -72,7 +80,7 @@ app.on("web-contents-created", (_e, contents) => {
 });
 function openLogin(message) {
   if (loginWin && !loginWin.isDestroyed()) { loginWin.focus(); return; }
-  loginWin = new BrowserWindow({ icon: ICON, width: 380, height: 600, resizable: false, title: "Zahu!Messenger — Đăng nhập", backgroundColor: "#4b1c7d", webPreferences });
+  loginWin = new BrowserWindow({ icon: ICON_SLEEP, width: 380, height: 600, resizable: false, title: "Zahu!Messenger — Đăng nhập", backgroundColor: "#4b1c7d", webPreferences });
   lockDown(loginWin);
   loginWin.loadFile(join(RENDERER, "login.html"), { query: message ? { message } : {} });
   loginWin.on("closed", () => { loginWin = null; });
@@ -93,7 +101,7 @@ function openChat(userId, { popup = false, buzz = null } = {}) {
   let win = chatWins.get(userId);
   if (win && !win.isDestroyed()) { if (win.isMinimized()) win.restore(); if (!popup) win.focus(); return win; }
   const c = core.contactById(userId);
-  win = new BrowserWindow({ icon: ICON, width: 500, height: 480, minWidth: 360, minHeight: 320, title: c ? `${c.nick} — Chat` : "Chat", backgroundColor: "#f4effa", show: false, webPreferences });
+  win = new BrowserWindow({ icon: ICON, width: 600, height: 540, minWidth: 440, minHeight: 400, title: c ? `${c.nick} — Chat` : "Chat", backgroundColor: "#f4effa", show: false, webPreferences });
   lockDown(win);
   win.ycUserId = userId;
   const query = { userId };
@@ -107,7 +115,11 @@ function openChat(userId, { popup = false, buzz = null } = {}) {
     setTimeout(() => { if (!win.isDestroyed()) win.setAlwaysOnTop(false); }, 400);
     if (buzz?.shake) setTimeout(() => { if (!win.isDestroyed()) shake(win); }, 150);
   });
-  win.on("closed", () => chatWins.delete(userId));
+  win.on("closed", () => {
+    chatWins.delete(userId);
+    // Đóng cửa sổ khi đang gọi → báo kết thúc cho bên kia (renderer có thể không kịp gửi).
+    if (activeCall?.peer === userId) { core?.callSignal(userId, activeCall.callId, "end").catch(() => {}); activeCall = null; }
+  });
   chatWins.set(userId, win);
   return win;
 }
@@ -172,12 +184,53 @@ function onIncomingMessage({ peer }) {
   broadcast("incoming-log", { peer, effect: eff }); // cho test/quan sát
 }
 
+// ---------------------------------------------------------------- Cuộc gọi video/thoại
+// WebRTC chạy trong cửa sổ chat (renderer); main chỉ định tuyến tín hiệu và giữ lời mời tới khi cửa sổ sẵn sàng.
+const pendingCalls = new Map(); // peer → {sig, at}: lời mời chưa được cửa sổ chat nhận
+let activeCall = null; // {peer, callId} — mỗi lúc chỉ một cuộc gọi
+const CALL_INVITE_TTL_MS = 45_000;
+function onCallSignal(sig) {
+  if (sig.self) {
+    // Máy khác của chính mình vừa nghe/từ chối → máy này ngừng đổ chuông.
+    if (sig.data?.device === core.deviceId()) return;
+    const peer = sig.peer;
+    if (pendingCalls.get(peer)?.sig.callId === sig.callId) pendingCalls.delete(peer);
+    liveChat(peer)?.webContents.send("core-event", "call-signal", { ...sig, from: peer, kind: "handled-elsewhere" });
+    return;
+  }
+  const peer = sig.from;
+  if (!core.contactById(peer)) return;
+  if (sig.kind === "invite") {
+    if (activeCall && activeCall.callId !== sig.callId) { core.callSignal(peer, sig.callId, "busy").catch(() => {}); return; }
+    pendingCalls.set(peer, { sig, at: Date.now() });
+    const win = liveChat(peer);
+    if (!win) openChat(peer, { popup: true });
+    else { if (win.isMinimized()) win.restore(); win.showInactive(); win.flashFrame(true); }
+  } else if ((sig.kind === "cancel" || sig.kind === "end") && pendingCalls.get(peer)?.sig.callId === sig.callId) {
+    pendingCalls.delete(peer);
+  }
+  liveChat(peer)?.webContents.send("core-event", "call-signal", sig);
+  broadcast("call-log", { peer, kind: sig.kind }); // cho test/quan sát
+}
+function liveChat(peer) { const w = chatWins.get(peer); return w && !w.isDestroyed() ? w : null; }
+/** Cửa sổ chat lấy lời mời đang chờ (gọi khi vừa tải xong hoặc khi đã xử lý lời mời). */
+function takeCall(peer) {
+  const p = pendingCalls.get(peer);
+  pendingCalls.delete(peer);
+  return p && Date.now() - p.at < CALL_INVITE_TTL_MS ? p.sig : null;
+}
+/** Trang chat của app (file://…/renderer/chat.html) — chỉ trang này được xin camera/micro. */
+function isChatPage(wc) {
+  try { const u = new URL(wc.getURL()); return u.protocol === "file:" && u.pathname.endsWith("/renderer/chat.html"); } catch { return false; }
+}
+
 // ---------------------------------------------------------------- IPC
 const CORE_METHODS = new Set([
   "registerStart", "registerVerify", "recoveryStart", "recoveryComplete",
   "contactsView", "refreshContacts", "lookup", "sendFriendRequest", "listRequests", "decideRequest", "removeFriend", "block", "unblock", "listBlocks",
   "createGroup", "renameGroup", "deleteGroup", "moveContact", "changeNick", "changePassword",
   "setPresence", "conversation", "sendMessage", "buzz", "contactById",
+  "setAvatar", "removeAvatar", "avatarUrl", "sendImage", "messageImage", "callSignal",
 ]);
 const wrap = (fn) => async (_e, name, args) => {
   try { return { ok: true, value: await fn(name, args ?? []) }; }
@@ -193,9 +246,13 @@ ipcMain.handle("app", wrap(async (action, args) => {
   switch (action) {
     case "state": return {
       me: core?.me ?? null, mode: core?.mode ?? "online", statusText: core?.statusText ?? "", online: !!core?.online,
-      settings: { ...settings },
+      settings: { ...settings }, iceServers: ICE_SERVERS,
     };
-    case "settings": settings = { ...settings, ...pick(args[0], ["reduceMotion", "buzzVibrate", "buzzSound", "autoOpenChat", "rememberMe"]) }; saveSettings(); broadcast("settings", settings); return settings;
+    case "settings": {
+      settings = { ...settings, ...pick(args[0], ["reduceMotion", "buzzVibrate", "buzzSound", "autoOpenChat", "rememberMe", "textStyle"]) };
+      settings.textStyle = normalizeTextStyle(settings.textStyle);
+      saveSettings(); broadcast("settings", settings); return settings;
+    }
     case "login": {
       createCore();
       await core.login(args[0], args[1]);
@@ -209,6 +266,18 @@ ipcMain.handle("app", wrap(async (action, args) => {
     case "logout": await logout(); return true;
     case "openChat": openChat(args[0]); return true;
     case "openContacts": openContacts(); return true;
+    case "takeCall": return takeCall(String(args[0]));
+    case "callState": { // cửa sổ chat báo đang gọi (callId) hoặc đã kết thúc (null)
+      const [peer, callId] = args;
+      if (callId) activeCall = { peer: String(peer), callId: String(callId) };
+      else if (activeCall?.peer === peer) activeCall = null;
+      return true;
+    }
+    case "growForCall": { // mở rộng cửa sổ chat để xem video
+      const w = liveChat(String(args[0]));
+      if (w) { const [cw, ch] = w.getSize(); w.setSize(Math.max(cw, 680), Math.max(ch, 760)); }
+      return true;
+    }
     default: throw new Error("Không rõ hành động: " + action);
   }
 }));
@@ -231,6 +300,7 @@ async function logout(message) {
   openLogin(message);
   for (const w of chatWins.values()) if (!w.isDestroyed()) w.destroy();
   chatWins.clear();
+  pendingCalls.clear(); activeCall = null;
   const cw = contactsWin; contactsWin = null;
   if (cw && !cw.isDestroyed()) cw.destroy();
   await c?.logout();
@@ -238,10 +308,14 @@ async function logout(message) {
 
 // ---------------------------------------------------------------- Khởi động
 app.whenReady().then(async () => {
-  // Từ chối mọi yêu cầu quyền từ trang (camera, micro, vị trí, clipboard, thông báo web…).
-  // Thông báo Buzz do main process tạo bằng Electron Notification nên không bị ảnh hưởng.
-  session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
-  session.defaultSession.setPermissionCheckHandler(() => false);
+  // Từ chối mọi yêu cầu quyền từ trang (vị trí, clipboard, thông báo web…), TRỪ camera/micro cho cửa sổ chat
+  // của app (cuộc gọi video/thoại). Thông báo Buzz do main process tạo bằng Electron Notification nên không bị ảnh hưởng.
+  // Chỉ khi cửa sổ chat đó đang có cuộc gọi (renderer báo callState TRƯỚC khi mở camera/micro).
+  const inCall = (wc) => !!wc && isChatPage(wc) && !!activeCall && BrowserWindow.fromWebContents(wc)?.ycUserId === activeCall.peer;
+  const mediaOk = (wc, perm, details) => perm === "media" && inCall(wc)
+    && (details?.mediaTypes ?? []).every((t) => t === "video" || t === "audio");
+  session.defaultSession.setPermissionRequestHandler((wc, perm, cb, details) => cb(mediaOk(wc, perm, details)));
+  session.defaultSession.setPermissionCheckHandler((wc, perm) => perm === "media" && inCall(wc));
   loadSettings();
   createCore();
   const token = loadSession();

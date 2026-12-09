@@ -20,6 +20,8 @@ Cả hai gói đều **0 đồng** và không cần thẻ thanh toán. Các con 
 | Supabase Free | DB 500 MB; khoảng 200 kết nối Realtime đồng thời; **project tự tạm dừng sau 7 ngày không ai dùng**; **không có bản sao lưu tải về được** | Đủ cho nhóm bạn dưới 100 người. Chạy sao lưu thủ công hằng tuần (§7). Nếu bị tạm dừng: Dashboard → **Restore project** |
 | Vercel Hobby | Chỉ dùng **cá nhân, phi thương mại**; khoảng 1 triệu lượt gọi hàm/tháng | API chỉ được gọi khi đăng nhập, kết bạn, Buzz. Tin nhắn đi thẳng tới Supabase |
 | Gmail SMTP | Khoảng 500 thư/ngày | Chỉ dùng cho mã OTP |
+| Ảnh đại diện + ảnh trong chat | Lưu trong DB 500 MB (ảnh đại diện ≤ 200 KB/người; ảnh chat ≤ 400 KB/ảnh, tự xóa sau 30 ngày) | Khoảng 1.000 ảnh chat trong 30 ngày đã chiếm ~150–300 MB. Theo dõi dung lượng ở Supabase → **Reports → Database** |
+| Cuộc gọi video/thoại | Hình/tiếng đi thẳng giữa hai máy (WebRTC); server chỉ chuyển vài chục tín hiệu mỗi cuộc gọi | Không tốn băng thông máy chủ. Dùng STUN công cộng của Google. Mạng chặn kết nối trực tiếp (một số mạng công ty, 4G NAT đối xứng) sẽ **không gọi được** nếu không có máy chủ TURN (thường mất phí) — thêm vào `iceServers` trong `app-config.json` |
 
 ## 1. Tạo project Supabase
 
@@ -146,6 +148,7 @@ npm run cli:prod -- sms-outbox                         # xem mã OTP SMS giả l
 - **Theo dõi:** `/healthz` (`lastPurge.ok` phải là `true` và cập nhật trong vòng 15 phút); Vercel → **Logs**; Supabase → **Reports**.
 - **Tránh bị tạm dừng:** chỉ cần có người dùng app trong 7 ngày. Nếu project đã tạm dừng: Dashboard → **Restore project** (dữ liệu vẫn còn).
 - **Cập nhật:** đẩy commit lên nhánh production thì Vercel tự build lại. Migration mới chạy bằng `npm run db:push`.
+- **Bản cập nhật 2026-12-09 (avatar, kiểu chữ, ảnh, gọi video):** chạy `npm run db:push` (áp dụng `20261209000001_avatar_image_style_call.sql`) **trước**, rồi đẩy code để Vercel build lại API, rồi build lại bộ cài Windows (`npm run client:dist`) và phát cho mọi người. Client cũ vẫn nhắn tin được với máy chủ mới, nhưng không thấy ảnh/kiểu chữ.
 
 ## 8. Xử lý sự cố
 

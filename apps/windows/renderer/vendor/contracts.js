@@ -138,3 +138,82 @@ export function tokenizeSmileys(text) {
 /** Chuẩn hóa nick để so sánh không phân biệt hoa/thường. */
 export const normalizeNick = (nick) => String(nick).toLowerCase();
 
+
+// ---------------------------------------------------------------- Ảnh đại diện, ảnh trong chat, kiểu chữ, cuộc gọi
+
+/** Giới hạn ảnh. Client tự thu nhỏ trước khi gửi; server kiểm tra lại kích thước thật đọc từ header ảnh. */
+export const Media = Object.freeze({
+  AVATAR_SIZE: 256,            // ảnh đại diện luôn là 256×256
+  AVATAR_MAX_BYTES: 200_000,
+  IMAGE_MAX_WIDTH: 640,        // ảnh gửi trong chat tối đa 640×480 (giữ tỉ lệ)
+  IMAGE_MAX_HEIGHT: 480,
+  IMAGE_MAX_BYTES: 400_000,
+  CAPTION_MAX_CHARS: 500,
+  CALL_SIGNAL_MAX_BYTES: 16_000,
+});
+
+/**
+ * Đọc loại và kích thước ảnh từ header (JPEG/PNG). Không giải mã điểm ảnh.
+ * Trả về null nếu không phải JPEG/PNG hợp lệ. Thuần, chạy được ở Node, trình duyệt và Electron.
+ */
+export function imageInfo(bytes) {
+  const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes ?? []);
+  const n = b.length;
+  // PNG: chữ ký 8 byte, rồi chunk IHDR (rộng/cao 4 byte big-endian)
+  if (n >= 24 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47 && b[4] === 0x0d && b[5] === 0x0a && b[6] === 0x1a && b[7] === 0x0a
+      && b[12] === 0x49 && b[13] === 0x48 && b[14] === 0x44 && b[15] === 0x52) {
+    const width = ((b[16] << 24) | (b[17] << 16) | (b[18] << 8) | b[19]) >>> 0;
+    const height = ((b[20] << 24) | (b[21] << 16) | (b[22] << 8) | b[23]) >>> 0;
+    return width > 0 && height > 0 ? { mime: "image/png", width, height } : null;
+  }
+  // JPEG: SOI rồi duyệt marker tới SOFn (C0–CF trừ C4 DHT, C8 JPG, CC DAC)
+  if (n >= 4 && b[0] === 0xff && b[1] === 0xd8) {
+    let i = 2;
+    while (i + 3 < n) {
+      if (b[i] !== 0xff) return null;
+      const m = b[i + 1];
+      if (m === 0xff) { i++; continue; }                  // byte đệm
+      if (m === 0xd8 || m === 0x01 || (m >= 0xd0 && m <= 0xd7)) { i += 2; continue; } // marker không có độ dài
+      if (m === 0xd9 || m === 0xda) return null;          // hết ảnh / bắt đầu dữ liệu mà chưa thấy SOF
+      const len = (b[i + 2] << 8) | b[i + 3];
+      if (len < 2) return null;
+      if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) {
+        if (i + 8 >= n) return null;
+        const height = (b[i + 5] << 8) | b[i + 6], width = (b[i + 7] << 8) | b[i + 8];
+        return width > 0 && height > 0 ? { mime: "image/jpeg", width, height } : null;
+      }
+      i += 2 + len;
+    }
+  }
+  return null;
+}
+
+/** Kích thước mới để ảnh nằm trọn trong khung maxW×maxH, giữ tỉ lệ; không phóng to ảnh nhỏ. */
+export function fitWithin(width, height, maxW, maxH) {
+  const k = Math.min(1, maxW / width, maxH / height);
+  return { width: Math.max(1, Math.round(width * k)), height: Math.max(1, Math.round(height * k)) };
+}
+
+/** Phông chữ và cỡ chữ cho phép (phông có sẵn trên Windows). Người nhận chỉ hiển thị giá trị trong danh sách này. */
+export const TextStyle = Object.freeze({
+  FONTS: Object.freeze(["Arial", "Tahoma", "Segoe UI", "Verdana", "Times New Roman", "Georgia", "Courier New", "Comic Sans MS", "Trebuchet MS"]),
+  SIZES: Object.freeze([8, 9, 10, 11, 12, 14, 16, 18, 20, 24]),
+  DEFAULT: Object.freeze({ font: "Segoe UI", size: 10, color: "#000000", bold: false, italic: false, underline: false }),
+});
+
+/**
+ * Chuẩn hóa kiểu chữ (dữ liệu từ máy khác không được tin): chỉ giữ phông/cỡ trong danh sách, màu #rrggbb, cờ boolean.
+ * Trả về null nếu không có gì hợp lệ.
+ */
+export function cleanStyle(s) {
+  if (!s || typeof s !== "object" || Array.isArray(s)) return null;
+  const out = {};
+  if (TextStyle.FONTS.includes(s.font)) out.font = s.font;
+  if (TextStyle.SIZES.includes(s.size)) out.size = s.size;
+  if (typeof s.color === "string" && /^#[0-9a-fA-F]{6}$/.test(s.color)) out.color = s.color.toLowerCase();
+  for (const k of ["bold", "italic", "underline"]) if (s[k] === true) out[k] = true;
+  return Object.keys(out).length ? out : null;
+}
+
+/** Loại tín hiệu cuộc gọi (WebRTC) đi qua server. Nội dung SDP/ICE không lưu lại. */
+export const CallSignal = Object.freeze(["invite", "accept", "decline", "cancel", "busy", "end", "ice"]);

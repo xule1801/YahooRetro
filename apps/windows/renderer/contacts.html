@@ -8,7 +8,10 @@
 </head>
 <body>
   <header class="titlebar">
-    <img class="logo-head" src="logo.svg" alt="Zahu!Messenger">
+    <button class="my-avatar-btn" id="btn-my-avatar" title="Đổi hình đại diện" aria-label="Hình đại diện của tôi — bấm để đổi">
+      <img class="avatar big" id="my-avatar" src="avatar-default.svg" alt="" draggable="false">
+    </button>
+    <input type="file" id="avatar-file" accept="image/*" class="hidden" aria-hidden="true" tabindex="-1">
     <div class="me">
       <div class="me-nick"><span class="dot online" id="my-dot" aria-hidden="true"></span><span id="my-nick">…</span></div>
       <div class="row">

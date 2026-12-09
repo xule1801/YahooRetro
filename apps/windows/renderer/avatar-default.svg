@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- Ảnh đại diện mặc định của dự án: hình người đơn giản trên nền tím nhạt. -->
+  <rect width="64" height="64" fill="#e4d8f3"/>
+  <circle cx="32" cy="25" r="12" fill="#a58bc9"/>
+  <path d="M10 64 q2 -22 22 -22 q20 0 22 22 z" fill="#a58bc9"/>
+</svg>

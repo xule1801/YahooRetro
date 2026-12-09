@@ -190,3 +190,13 @@ test("địa chỉ máy chủ: lấy từ cấu hình cài sẵn của bản bui
   assert.equal(mergeSettings({}, { YC_API_BASE: "http://127.0.0.1:8090" }, defaults).apiBase, "http://127.0.0.1:8090");
   assert.equal("apiBase" in mergeSettings.persistable({ apiBase: "x", buzzSound: true }), false);
 });
+
+test("kiểu chữ mặc định được lưu cùng cài đặt; giá trị lạ trong tệp cài đặt bị chuẩn hóa", async () => {
+  const { normalizeTextStyle } = await import("../core/model.js");
+  const s = mergeSettings({ textStyle: { font: "Comic Sans MS", size: 14, color: "#FF0000", bold: true } }, {});
+  assert.deepEqual(s.textStyle, { font: "Comic Sans MS", size: 14, color: "#ff0000", bold: true, italic: false, underline: false });
+  assert.deepEqual(mergeSettings.persistable(s).textStyle, s.textStyle);
+  assert.deepEqual(mergeSettings({}, {}).textStyle, { font: "Segoe UI", size: 10, color: "#000000", bold: false, italic: false, underline: false });
+  assert.deepEqual(normalizeTextStyle({ font: "Wingdings;}", size: 72, color: "javascript:", underline: 1 }),
+    { font: "Segoe UI", size: 10, color: "#000000", bold: false, italic: false, underline: false });
+});

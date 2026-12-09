@@ -1,4 +1,5 @@
 // Logic thuần của client (không phụ thuộc Electron/DOM) — test bằng node --test.
+import { TextStyle, cleanStyle } from "../renderer/vendor/contracts.js";
 
 /** Trạng thái hiển thị hợp lệ của mình. Ẩn = không phát hiện diện (bạn bè thấy Offline) nhưng vẫn nhận tin. */
 export const MODES = ["online", "busy", "away", "invisible"];
@@ -103,7 +104,13 @@ function byServerTs(a, b) {
 }
 const rank = (s) => ({ sending: 0, failed: 0, stored: 1, delivered: 2 })[s] ?? 0;
 
-const SAVED_KEYS = ["reduceMotion", "buzzVibrate", "buzzSound", "autoOpenChat", "rememberMe", "lastIdentifier"];
+const SAVED_KEYS = ["reduceMotion", "buzzVibrate", "buzzSound", "autoOpenChat", "rememberMe", "lastIdentifier", "textStyle"];
+
+/** Kiểu chữ mặc định khi gõ tin (lưu trong cài đặt): luôn đủ 6 trường, giá trị lạ → mặc định. */
+export function normalizeTextStyle(s) {
+  const c = cleanStyle(s) ?? {};
+  return { ...TextStyle.DEFAULT, ...c, bold: !!c.bold, italic: !!c.italic, underline: !!c.underline };
+}
 /**
  * Gộp cài đặt đã lưu với biến môi trường. `insecureTls` (bỏ kiểm tra chứng chỉ — chỉ cho máy thử nghiệm)
  * CHỈ lấy từ biến môi trường của lần chạy hiện tại, không bao giờ đọc/ghi tệp cài đặt.
@@ -112,6 +119,7 @@ export function mergeSettings(saved, env, defaults = {}) {
   const s = { apiBase: "http://127.0.0.1:8090", reduceMotion: false, buzzVibrate: true, buzzSound: true, autoOpenChat: true, rememberMe: true, lastIdentifier: "", ...defaults };
   for (const k of SAVED_KEYS) if (saved && k in saved) s[k] = saved[k];
   if (env.YC_API_BASE) s.apiBase = env.YC_API_BASE;
+  s.textStyle = normalizeTextStyle(s.textStyle);
   s.insecureTls = env.YC_DEV_INSECURE_TLS === "1";
   return s;
 }

@@ -111,7 +111,7 @@ test("ứng dụng Windows: đăng nhập → danh bạ → chat → Buzz", asyn
     await chat.locator(".msg.in svg.smiley").nth(1).waitFor({ timeout: 5000 });
     // Logo trên thanh tiêu đề cửa sổ chat phải tải được (không bị CSP chặn)
     assert.ok(await chat.locator(".chat-head img.logo-head").evaluate((i) => i.complete && i.naturalWidth > 0));
-    assert.ok(await contacts.locator(".titlebar img.logo-head").evaluate((i) => i.complete && i.naturalWidth > 0));
+    assert.ok(await contacts.locator(".titlebar img#my-avatar").evaluate((i) => i.complete && i.naturalWidth > 0)); // góc trên trái danh bạ: hình đại diện (mặc định khi chưa đặt)
     await chat.click("#btn-smiley");
     assert.equal(await chat.locator("#picker .picker-item").count(), 54);
     await chat.locator('#picker .picker-item[aria-label*="(>:D<)"]').click(); // chọn "Ôm chặt" từ bảng
