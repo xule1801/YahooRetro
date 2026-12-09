@@ -8,7 +8,8 @@ const peer = params.get("userId");
 const st = await applySettings();
 const myNick = () => st.me?.nick ?? "Tôi";
 let contact = await yc.call("contactById", peer);
-const STATE_LABEL = { sending: "đang gửi…", stored: "đã gửi", delivered: "đã chuyển", failed: "không gửi được" };
+// Đã lưu ở server / đã tới máy bạn → "đã gửi"; bạn mở xem → "đã xem" (bạn đang Ẩn thì không bao giờ báo "đã xem").
+const STATE_LABEL = { sending: "đang gửi…", stored: "đã gửi", delivered: "đã gửi", read: "đã xem", failed: "không gửi được" };
 
 function header() {
   if (!contact) { $("#peer-nick").textContent = "(không còn trong danh bạ)"; return; }
@@ -17,6 +18,8 @@ function header() {
   $("#peer-nick").textContent = contact.nick;
   $("#peer-dot").className = `dot ${mode}`;
   $("#peer-st").textContent = `${MODE_LABEL[mode]}${view?.statusText ? " — " + view.statusText : ""}`;
+  // Bạn Offline hoặc đang Ẩn (với mình cũng là Offline): không gọi video/thoại được.
+  call.setAvailable(mode !== "offline");
   document.title = `${contact.nick} — Chat`;
   $("#peer-avatar").alt = `Hình đại diện của ${contact.nick}`;
   setAvatarSrc($("#peer-avatar"), contact.userId, contact.avatarVersion);
@@ -70,6 +73,11 @@ function upsert(m) {
   rows.set(m.originId, node);
   if (atBottom || m.dir === "out") h.scrollTop = h.scrollHeight;
 }
+// Tin đến đã được xem khi cửa sổ chat đang hiển thị và được focus (cửa sổ tự bật lên nhưng chưa bấm vào: chưa xem).
+const viewing = () => document.visibilityState === "visible" && document.hasFocus();
+function markRead() { if (viewing()) yc.call("markRead", peer).catch(() => {}); }
+window.addEventListener("focus", markRead);
+document.addEventListener("visibilitychange", markRead);
 function sysline(text, cls = "sysline") { const h = $("#history"); h.append(el("div", { class: cls, text })); h.scrollTop = h.scrollHeight; }
 async function loadHistory() {
   $("#history").replaceChildren(); rows.clear();
@@ -172,7 +180,7 @@ $("#btn-buzz").addEventListener("click", async () => {
 const call = createCall({ peer, contact: () => contact, sysline, iceServers: st.iceServers ?? [] });
 
 yc.on((name, p) => {
-  if (name === "message" || name === "message-status") { if (p.peer === peer) upsert(p); }
+  if (name === "message" || name === "message-status") { if (p.peer === peer) { upsert(p); if (p.dir === "in") markRead(); } }
   else if (name === "contacts") { lastView = p; yc.call("contactById", peer).then((c) => { contact = c; header(); }); }
   else if (name === "buzz-received" && p.fromUserId === peer) {
     sysline(`${contact?.nick ?? "Bạn"}: BUZZ!!!`, "buzzline");
@@ -191,6 +199,7 @@ yc.on((name, p) => {
 lastView = await yc.call("contactsView");
 header();
 await loadHistory();
+markRead();
 // Cửa sổ được bật lên do nhận Buzz (main đã rung cửa sổ): hiện dòng BUZZ!!!, âm thanh, nhấp nháy nếu giảm chuyển động.
 if (params.get("buzz") === "1") {
   sysline(`${contact?.nick ?? "Bạn"}: BUZZ!!!`, "buzzline");

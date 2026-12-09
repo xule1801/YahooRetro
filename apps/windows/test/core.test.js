@@ -200,3 +200,78 @@ test("kiểu chữ mặc định được lưu cùng cài đặt; giá trị l�
   assert.deepEqual(normalizeTextStyle({ font: "Wingdings;}", size: 72, color: "javascript:", underline: 1 }),
     { font: "Segoe UI", size: 10, color: "#000000", bold: false, italic: false, underline: false });
 });
+
+test("tin chưa đọc: tin đến làm nick in đậm (unread>0); mở xem → báo 'đã xem'; xem trên máy khác → hết chưa đọc", async () => {
+  const me = "11111111-1111-1111-1111-111111111111", peer = "22222222-2222-2222-2222-222222222222";
+  const c = new ChatCore({ apiBase: "http://127.0.0.1:1" });
+  c.me = { userId: me };
+  c.contacts = { groups: [{ groupId: "g", name: "Bạn bè", isDefault: true, contacts: [{ userId: peer, nick: "binh" }] }] };
+  const calls = [];
+  c.sb = { rpc: (name, args) => { calls.push([name, args]); return Promise.resolve({ data: 1, error: null }); } };
+  c.online = true;
+  const unreadOf = () => c.contactsView().groups[0].contacts[0].unread;
+  c.onBroadcast("message", { id: "m1", from: peer, to: me, originId: "o1", body: "a", ts: new Date().toISOString() });
+  c.onBroadcast("message", { id: "m2", from: peer, to: me, originId: "o2", body: "b", ts: new Date().toISOString() });
+  assert.equal(unreadOf(), 2);
+  assert.equal(c.markRead(peer), 2);
+  assert.equal(unreadOf(), 0);
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(calls.filter(([n]) => n === "yc_ack_read"), [["yc_ack_read", { p_ids: ["m1", "m2"], p_hidden: false }]]);
+  // đã xem trên máy khác của mình
+  c.onBroadcast("message", { id: "m3", from: peer, to: me, originId: "o3", body: "c", ts: new Date().toISOString() });
+  assert.equal(unreadOf(), 1);
+  c.onBroadcast("seen", { id: "m3", originId: "o3", peer, self: true });
+  assert.equal(unreadOf(), 0);
+});
+
+test("đang Ẩn: mở xem tin vẫn bỏ chưa đọc nhưng báo server là Ẩn (người gửi không thấy 'đã xem')", async () => {
+  const me = "11111111-1111-1111-1111-111111111111", peer = "22222222-2222-2222-2222-222222222222";
+  const c = new ChatCore({ apiBase: "http://127.0.0.1:1" });
+  c.me = { userId: me };
+  const calls = [];
+  c.sb = { rpc: (name, args) => { calls.push([name, args]); return Promise.resolve({ data: 1, error: null }); } };
+  c.online = true; c.mode = "invisible";
+  c.onBroadcast("message", { id: "m1", from: peer, to: me, originId: "o1", body: "a", ts: new Date().toISOString() });
+  c.markRead(peer);
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(calls, [["yc_ack_read", { p_ids: ["m1"], p_hidden: true }]]);
+  assert.equal(c.unreadCount(peer), 0);
+});
+
+test("người gửi: sự kiện 'seen' → tin chuyển 'read' (không lùi về delivered); lịch sử mang cờ read", async () => {
+  const me = "11111111-1111-1111-1111-111111111111", peer = "22222222-2222-2222-2222-222222222222";
+  const c = new ChatCore({ apiBase: "http://127.0.0.1:1" });
+  c.me = { userId: me };
+  c.onBroadcast("message", { id: "m1", from: me, to: peer, originId: "o1", body: "x", ts: new Date().toISOString() });
+  c.onBroadcast("seen", { id: "m1", originId: "o1", peer });
+  assert.equal(c.conversation(peer)[0].status, "read");
+  c.onBroadcast("receipt", { id: "m1", originId: "o1", peer });
+  assert.equal(c.conversation(peer)[0].status, "read");
+  c.sb = { rpc: async (name) => name === "yc_history"
+    ? { data: [
+      { id: "m2", sender_id: me, recipient_id: peer, origin_id: "o2", body: "y", ts: new Date().toISOString(), delivered: true, read: true },
+      { id: "m3", sender_id: peer, recipient_id: me, origin_id: "o3", body: "z", ts: new Date().toISOString(), delivered: true, read: false },
+      { id: "m4", sender_id: peer, recipient_id: me, origin_id: "o4", body: "w", ts: new Date().toISOString(), delivered: true, read: true },
+    ], error: null }
+    : { data: 0, error: null } };
+  await c.syncHistory();
+  assert.equal(c.conversation(peer).find((m) => m.originId === "o2").status, "read");
+  assert.equal(c.unreadCount(peer), 1);
+});
+
+test("cài đặt đăng nhập: ghi nhớ nick, tự động đăng nhập, đăng nhập ẩn được lưu", () => {
+  const d = mergeSettings({}, {});
+  assert.equal(d.rememberId, true); assert.equal(d.signInInvisible, false);
+  const s = mergeSettings({ rememberId: false, signInInvisible: true, rememberMe: false }, {});
+  assert.deepEqual([s.rememberId, s.signInInvisible, s.rememberMe], [false, true, false]);
+  assert.equal(mergeSettings.persistable(s).signInInvisible, true);
+});
+
+test("presence: tự giới hạn 4 lần track/untrack mỗi 30 giây (server Supabase đóng kênh nếu vượt 5 lần)", () => {
+  const c = new ChatCore({ apiBase: "http://127.0.0.1:1" });
+  const t0 = 1_000_000;
+  for (let i = 0; i < 4; i++) { assert.equal(c.presenceWaitMs(t0 + i * 1000), 0); c.presenceCalls.push(t0 + i * 1000); }
+  const w = c.presenceWaitMs(t0 + 4000);
+  assert.ok(w > 25_000 && w <= 26_050, `phải chờ tới khi lần đầu ra khỏi cửa sổ, được ${w}`);
+  assert.equal(c.presenceWaitMs(t0 + 30_001), 0);
+});

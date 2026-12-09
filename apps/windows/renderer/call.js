@@ -16,12 +16,19 @@ export function createCall({ peer, contact, sysline, iceServers }) {
     mic: $("#btn-call-mic"), cam: $("#btn-call-cam"),
   };
   let tick = null;
+  let available = false; // bạn đang Online/Bận/Vắng mặt (không Offline, không Ẩn)
   const nick = () => contact()?.nick ?? "Bạn";
+  const btns = [$("#btn-video-call"), $("#btn-voice-call")];
+  const TITLES = ["Gọi video", "Gọi thoại"];
 
   function render() {
     const c = call;
     ui.panel.classList.toggle("hidden", !c);
-    $("#btn-video-call").disabled = !!c; $("#btn-voice-call").disabled = !!c;
+    btns.forEach((b, i) => {
+      b.disabled = !!c || !available;
+      b.setAttribute("aria-disabled", String(b.disabled));
+      b.title = !available && !c ? `${TITLES[i]} — chỉ gọi được khi ${nick()} đang online` : TITLES[i];
+    });
     if (!c) { clearInterval(tick); tick = null; ui.timer.textContent = ""; return; }
     const labels = {
       calling: `Đang gọi ${c.video ? "video" : "thoại"} cho ${nick()}…`,
@@ -106,7 +113,7 @@ export function createCall({ peer, contact, sysline, iceServers }) {
 
   // ---------------------------------------------------------------- Gọi đi
   async function start(video) {
-    if (call) return;
+    if (call || !available) return;
     const c = { id: crypto.randomUUID(), role: "caller", video, state: "calling", pendingIce: [] };
     call = c;
     render();
@@ -218,5 +225,9 @@ export function createCall({ peer, contact, sysline, iceServers }) {
   ui.cam.addEventListener("click", () => toggleTrack("video", ui.cam, "Bật camera", "Tắt camera"));
   window.addEventListener("beforeunload", () => { if (call) yc.call("callSignal", peer, call.id, call.state === "ringing" ? "decline" : "end").catch(() => {}); });
 
-  return { onSignal, start, active: () => !!call, state: () => call?.state ?? null };
+  /** Bạn Offline/Ẩn → làm mờ và khóa nút gọi; cuộc gọi đang diễn ra không bị ngắt. */
+  function setAvailable(ok) { available = !!ok; render(); }
+  render();
+
+  return { onSignal, start, setAvailable, active: () => !!call, state: () => call?.state ?? null };
 }

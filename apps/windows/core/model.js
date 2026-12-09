@@ -102,9 +102,9 @@ function byServerTs(a, b) {
   if (b.ts == null) return -1;
   return a.ts - b.ts;
 }
-const rank = (s) => ({ sending: 0, failed: 0, stored: 1, delivered: 2 })[s] ?? 0;
+const rank = (s) => ({ sending: 0, failed: 0, stored: 1, delivered: 2, read: 3 })[s] ?? 0;
 
-const SAVED_KEYS = ["reduceMotion", "buzzVibrate", "buzzSound", "autoOpenChat", "rememberMe", "lastIdentifier", "textStyle"];
+const SAVED_KEYS = ["reduceMotion", "buzzVibrate", "buzzSound", "autoOpenChat", "rememberMe", "rememberId", "signInInvisible", "lastIdentifier", "textStyle"];
 
 /** Kiểu chữ mặc định khi gõ tin (lưu trong cài đặt): luôn đủ 6 trường, giá trị lạ → mặc định. */
 export function normalizeTextStyle(s) {
@@ -116,7 +116,7 @@ export function normalizeTextStyle(s) {
  * CHỈ lấy từ biến môi trường của lần chạy hiện tại, không bao giờ đọc/ghi tệp cài đặt.
  */
 export function mergeSettings(saved, env, defaults = {}) {
-  const s = { apiBase: "http://127.0.0.1:8090", reduceMotion: false, buzzVibrate: true, buzzSound: true, autoOpenChat: true, rememberMe: true, lastIdentifier: "", ...defaults };
+  const s = { apiBase: "http://127.0.0.1:8090", reduceMotion: false, buzzVibrate: true, buzzSound: true, autoOpenChat: true, rememberMe: true, rememberId: true, signInInvisible: false, lastIdentifier: "", ...defaults };
   for (const k of SAVED_KEYS) if (saved && k in saved) s[k] = saved[k];
   if (env.YC_API_BASE) s.apiBase = env.YC_API_BASE;
   s.textStyle = normalizeTextStyle(s.textStyle);

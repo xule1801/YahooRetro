@@ -2,21 +2,65 @@ import { yc, $, errText, applySettings } from "./common.js";
 
 const params = new URLSearchParams(location.search);
 const st = await applySettings();
-$("#li-id").value = st.settings.lastIdentifier ?? "";
+$("#li-remember-id").checked = st.settings.rememberId !== false;
 $("#li-remember").checked = st.settings.rememberMe !== false;
+$("#li-invisible").checked = !!st.settings.signInInvisible;
+$("#li-id").value = $("#li-remember-id").checked ? st.settings.lastIdentifier ?? "" : "";
 if (params.get("message")) $("#li-err").textContent = params.get("message");
 ($("#li-id").value ? $("#li-pw") : $("#li-id")).focus();
 
-// ---- tab ----
-const tabs = ["login", "register", "recover"];
-for (const t of tabs) {
-  $(`#tab-${t}`).addEventListener("click", () => {
-    for (const u of tabs) {
-      $(`#tab-${u}`).setAttribute("aria-selected", String(u === t));
-      $(`#pane-${u}`).classList.toggle("hidden", u !== t);
-    }
-  });
+// ---- chuyển màn hình: đăng nhập / đăng ký / quên mật khẩu ----
+const PANES = ["login", "register", "recover"];
+function go(name) {
+  for (const p of PANES) $(`#pane-${p}`).classList.toggle("hidden", p !== name);
+  $("#tab-recover").classList.toggle("hidden", name !== "login");
+  closeMenus();
+  const first = { login: "#li-id", register: "#rg-code", recover: "#rc-addr" }[name];
+  $(first)?.focus();
 }
+$("#tab-register").addEventListener("click", () => go("register"));
+$("#tab-recover").addEventListener("click", () => go("recover"));
+for (const b of document.querySelectorAll(".go-login")) b.addEventListener("click", () => go("login"));
+
+// ---- thanh menu ----
+const menus = [...document.querySelectorAll(".menu")];
+function closeMenus(except) {
+  for (const m of menus) {
+    if (m === except) continue;
+    m.querySelector(".menu-list").classList.add("hidden");
+    m.querySelector(".menu-btn").setAttribute("aria-expanded", "false");
+  }
+}
+const anyOpen = () => menus.some((m) => !m.querySelector(".menu-list").classList.contains("hidden"));
+function toggleMenu(m, open = m.querySelector(".menu-list").classList.contains("hidden")) {
+  closeMenus(m);
+  m.querySelector(".menu-list").classList.toggle("hidden", !open);
+  m.querySelector(".menu-btn").setAttribute("aria-expanded", String(open));
+  if (open) m.querySelector("[role=menuitem]")?.focus();
+}
+for (const m of menus) {
+  const btn = m.querySelector(".menu-btn");
+  btn.addEventListener("click", (e) => { e.stopPropagation(); toggleMenu(m); });
+  btn.addEventListener("mouseenter", () => { if (anyOpen()) toggleMenu(m, true); });
+}
+document.addEventListener("click", (e) => { if (!e.target.closest(".menu")) closeMenus(); });
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  if (!$("#about").classList.contains("hidden")) { $("#about").classList.add("hidden"); return; }
+  const open = menus.find((m) => !m.querySelector(".menu-list").classList.contains("hidden"));
+  if (open) { closeMenus(); open.querySelector(".menu-btn").focus(); }
+});
+for (const it of document.querySelectorAll("[data-go]")) it.addEventListener("click", () => go(it.dataset.go));
+$("#mi-quit").addEventListener("click", () => window.close());
+$("#mi-about").addEventListener("click", () => { closeMenus(); $("#about").classList.remove("hidden"); $("#about-close").focus(); });
+$("#about-close").addEventListener("click", () => $("#about").classList.add("hidden"));
+
+// ---- tùy chọn đăng nhập: lưu ngay khi đổi ----
+const saveOptions = () => yc.app("settings", {
+  rememberId: $("#li-remember-id").checked, rememberMe: $("#li-remember").checked, signInInvisible: $("#li-invisible").checked,
+});
+for (const id of ["#li-remember-id", "#li-remember", "#li-invisible"]) $(id).addEventListener("change", () => saveOptions().catch(() => {}));
+
 const busy = async (form, fn, errEl) => {
   const btns = form.querySelectorAll("button");
   btns.forEach((b) => (b.disabled = true));
@@ -28,7 +72,7 @@ const busy = async (form, fn, errEl) => {
 $("#pane-login").addEventListener("submit", (ev) => {
   ev.preventDefault();
   busy(ev.target, async () => {
-    await yc.app("settings", { rememberMe: $("#li-remember").checked });
+    await saveOptions();
     await yc.app("login", $("#li-id").value.trim(), $("#li-pw").value);
   }, $("#li-err"));
 });
@@ -38,7 +82,7 @@ let reg = {};
 for (const r of document.querySelectorAll('input[name="rg-ch"]')) {
   r.addEventListener("change", () => {
     const phone = r.value === "phone" && r.checked;
-    $("#rg-addr-label").textContent = phone ? "Số điện thoại" : "Email";
+    $("#rg-addr-label").textContent = phone ? "Số điện thoại:" : "Email:";
     $("#rg-addr").type = phone ? "tel" : "email";
   });
 }
@@ -84,8 +128,7 @@ $("#rc-step2").addEventListener("submit", (ev) => {
   busy(ev.target, async () => {
     await yc.call("recoveryComplete", rec.recoveryId, $("#rc-otp").value.trim(), $("#rc-pw").value);
     $("#rc-step2").classList.add("hidden"); $("#rc-step1").classList.remove("hidden");
-    $("#tab-login").click();
+    go("login");
     $("#li-err").textContent = "Đã đặt lại mật khẩu. Mọi phiên cũ đã bị đăng xuất. Hãy đăng nhập lại.";
   }, $("#rc-err"));
 });
-

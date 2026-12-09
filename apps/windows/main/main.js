@@ -80,7 +80,7 @@ app.on("web-contents-created", (_e, contents) => {
 });
 function openLogin(message) {
   if (loginWin && !loginWin.isDestroyed()) { loginWin.focus(); return; }
-  loginWin = new BrowserWindow({ icon: ICON_SLEEP, width: 380, height: 600, resizable: false, title: "Zahu!Messenger — Đăng nhập", backgroundColor: "#4b1c7d", webPreferences });
+  loginWin = new BrowserWindow({ icon: ICON_SLEEP, width: 320, height: 600, resizable: false, title: "Zahu!Messenger", backgroundColor: "#ffffff", webPreferences });
   lockDown(loginWin);
   loginWin.loadFile(join(RENDERER, "login.html"), { query: message ? { message } : {} });
   loginWin.on("closed", () => { loginWin = null; });
@@ -230,7 +230,7 @@ const CORE_METHODS = new Set([
   "contactsView", "refreshContacts", "lookup", "sendFriendRequest", "listRequests", "decideRequest", "removeFriend", "block", "unblock", "listBlocks",
   "createGroup", "renameGroup", "deleteGroup", "moveContact", "changeNick", "changePassword",
   "setPresence", "conversation", "sendMessage", "buzz", "contactById",
-  "setAvatar", "removeAvatar", "avatarUrl", "sendImage", "messageImage", "callSignal",
+  "setAvatar", "removeAvatar", "avatarUrl", "sendImage", "messageImage", "callSignal", "markRead", "unreadCount",
 ]);
 const wrap = (fn) => async (_e, name, args) => {
   try { return { ok: true, value: await fn(name, args ?? []) }; }
@@ -249,14 +249,14 @@ ipcMain.handle("app", wrap(async (action, args) => {
       settings: { ...settings }, iceServers: ICE_SERVERS,
     };
     case "settings": {
-      settings = { ...settings, ...pick(args[0], ["reduceMotion", "buzzVibrate", "buzzSound", "autoOpenChat", "rememberMe", "textStyle"]) };
+      settings = { ...settings, ...pick(args[0], ["reduceMotion", "buzzVibrate", "buzzSound", "autoOpenChat", "rememberMe", "rememberId", "signInInvisible", "textStyle"]) };
       settings.textStyle = normalizeTextStyle(settings.textStyle);
       saveSettings(); broadcast("settings", settings); return settings;
     }
     case "login": {
       createCore();
       await core.login(args[0], args[1]);
-      settings.lastIdentifier = args[0]; saveSettings();
+      settings.lastIdentifier = settings.rememberId === false ? "" : args[0]; saveSettings();
       return afterLogin();
     }
     case "registerComplete": {
@@ -284,6 +284,8 @@ ipcMain.handle("app", wrap(async (action, args) => {
 const pick = (o, keys) => Object.fromEntries(Object.entries(o ?? {}).filter(([k]) => keys.includes(k)));
 
 async function afterLogin() {
+  // "Đăng nhập ở chế độ ẩn với mọi người": vào thẳng chế độ Ẩn, không lúc nào hiện Online với bạn bè.
+  core.mode = settings.signInInvisible ? "invisible" : "online";
   saveSession(core.token);
   openContacts();
   loginWin?.close();

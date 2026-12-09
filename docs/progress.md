@@ -96,6 +96,24 @@ Yêu cầu của chủ dự án (kèm 6 ảnh mẫu): ảnh đại diện, icon 
 - Ruling: Góc trên trái danh bạ đổi logo thành ảnh đại diện của mình (theo ảnh mẫu 1); logo vẫn ở cửa sổ chat, icon cửa sổ và màn hình đăng nhập.
 - Chưa làm (cần chủ dự án): `npm run db:push` lên Supabase thật, đẩy code để Vercel build lại, build lại bộ cài Windows. Agent không commit/đẩy code vì chưa được yêu cầu.
 
+## Nhánh `vercel-host` — đợt 2: chưa đọc, trạng thái, đăng nhập cổ điển, đã xem, khóa nút gọi (2026-12-09)
+Yêu cầu của chủ dự án (kèm 3 ảnh mẫu):
+
+| # | Yêu cầu | Cách làm |
+|---|---|---|
+| 1 | Nick in đậm khi có tin chưa đọc | Lõi giữ danh sách tin đến chưa xem theo từng bạn (`unread` trong `contactsView`). Dòng danh bạ có lớp `unread` → nick đậm; bình thường nick **không** đậm. Tin coi là đã xem khi cửa sổ chat đang hiện **và** được focus (cửa sổ tự bật lên mà chưa bấm vào thì vẫn đậm). Đồng bộ giữa các máy qua sự kiện `seen` (self) và cột `read` của lịch sử |
+| 2 | Trạng thái nghiêng cạnh nick | `Nick - dòng trạng thái` trên cùng một dòng, phần trạng thái chữ nghiêng màu xám; không đặt dòng trạng thái mà đang Bận/Vắng mặt thì hiện chữ đó |
+| 3 | Giao diện đăng nhập như ảnh 3 (tiếng Việt) | Dải tiêu đề tím, thanh menu "Messenger / Trợ giúp" (Đăng nhập, Đăng ký nick mới…, Quên mật khẩu…, Thoát; Giới thiệu), logo lớn (logo ngủ của Zahu, không dùng logo bên thứ ba), "Nick Zahu!:", "Mật khẩu:", liên kết "Đăng ký nick mới…", 3 ô chọn **Ghi nhớ nick của tôi / Tự động đăng nhập / Đăng nhập ở chế độ ẩn với mọi người**, nút "Đăng nhập", "Quên mật khẩu?" ở đáy. Cửa sổ 320×600 nền trắng |
+| 4 | "Đã gửi" / "Đã xem"; bạn Ẩn thì không "đã xem" | Migration `20261209000002_read_receipts.sql`: cột `read_at`, `read_hidden`; RPC `yc_ack_read(p_ids, p_hidden)`. Đang Ẩn (client báo **hoặc** nhịp tim gần nhất là Ẩn) → ghi nhận đã đọc cho chính mình nhưng **không** báo người gửi, kể cả sau này hết Ẩn; lịch sử của người gửi cũng trả `read=false`. Nhãn: đang gửi… / đã gửi / đã xem / không gửi được |
+| 5 | Khóa nút Video/Voice Call khi bạn Offline/Ẩn | Nút mờ (`disabled`), tooltip "chỉ gọi được khi … đang online", bấm không có tác dụng; bật lại ngay khi bạn online. Cuộc gọi đang diễn ra không bị ngắt |
+
+- Sửa lỗi có sẵn phát hiện khi kiểm thử: Supabase Realtime chỉ cho **5 lần track/untrack mỗi 30 giây** mỗi kết nối (`CLIENT_PRESENCE_MAX_CALLS`/`WINDOW_MS`, Supabase Cloud dùng cùng mặc định); vượt thì server **đóng kênh presence** ("Client presence rate limit exceeded") và bạn bè thấy mình Offline tới khi mở lại app. Lõi giờ tự giới hạn 4 lần/30 giây, gộp các lần đổi liên tiếp (chỉ gửi trạng thái mới nhất, giao diện không bị treo), và tự tạo lại kênh nếu bị đóng/lỗi.
+- Kết quả kiểm thử (Supabase local, sau `db:reset`): API 48/48 (thêm test "đã xem" + Ẩn), `tsc` sạch, client unit 30/30, E2E hai client 11/11, UI Electron 34/34 (thêm `status-read.e2e` 5 test). Ảnh: `docs/screenshots/20…23-*.png`.
+- Ruling: "Ghi nhớ nick của tôi" chỉ nhớ nick; **không** lưu mật khẩu (giữ nguyên nguyên tắc cũ). "Tự động đăng nhập" là tùy chọn `rememberMe` cũ (lưu phiên mã hóa DPAPI).
+- Ruling: Trạng thái "đã chuyển" (tin tới máy bạn) giờ hiển thị chung là "đã gửi" theo yêu cầu chỉ có hai trạng thái; dữ liệu `delivered` vẫn giữ.
+- Ruling: Tin xem lúc đang Ẩn không bao giờ chuyển thành "đã xem" với người gửi.
+- Đã làm theo yêu cầu (2026-12-09): commit `4fb41d6` và push nhánh `vercel-host`; `db:push` migration `20261209000002_read_receipts.sql` lên Supabase thật (qivlhvxrhjupiuhpoxwq); build bộ cài `apps/windows/dist/ZahuMessenger Setup 0.1.0.exe` (apiBase `https://yahoo-retro.vercel.app`, chưa ký số), test fuse/chống sửa trên exe 5/5. Code API không đổi nên Vercel không cần deploy lại. **Chưa** gộp vào `main`.
+
 ## Việc còn mở (cần người dùng quyết định)
 1. ~~Tên sản phẩm chính thức~~ — đã chốt "Zahu!Messenger" (2026-11-20); còn cần đánh giá rủi ro nhãn hiệu (xem licenses.md).
 2. Nhà cung cấp cloud, tên miền, SMTP, SMS (cần báo giá thật; agent không tạo tài khoản trả phí).

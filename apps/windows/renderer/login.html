@@ -7,75 +7,107 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body class="login-body">
-  <div class="login-logo">
-    <img class="logo-big" id="login-logo" src="logo-sleep.svg" alt="" aria-hidden="true" title="Chưa đăng nhập">
-    <div class="brand">Zahu<span class="bang">!</span>Messenger</div>
-    <div class="hint login-sub">Trở về những năm tháng ấy...</div>
-  </div>
+  <!-- Bố cục cửa sổ đăng nhập kiểu cổ điển: dải tiêu đề, thanh menu, logo lớn, ô nick/mật khẩu, 3 tùy chọn, nút Đăng nhập. -->
+  <header class="login-title" aria-hidden="true">ZAHU<span class="bang">!</span> MESSENGER</header>
+  <nav class="menubar" aria-label="Menu">
+    <div class="menu">
+      <button class="menu-btn" id="menu-messenger" aria-haspopup="menu" aria-expanded="false" aria-controls="menu-messenger-list">Messenger</button>
+      <div class="menu-list hidden" id="menu-messenger-list" role="menu" aria-labelledby="menu-messenger">
+        <button role="menuitem" data-go="login">Đăng nhập</button>
+        <button role="menuitem" data-go="register">Đăng ký nick mới…</button>
+        <button role="menuitem" data-go="recover">Quên mật khẩu…</button>
+        <div class="menu-sep" role="separator"></div>
+        <button role="menuitem" id="mi-quit">Thoát</button>
+      </div>
+    </div>
+    <div class="menu">
+      <button class="menu-btn" id="menu-help" aria-haspopup="menu" aria-expanded="false" aria-controls="menu-help-list">Trợ giúp</button>
+      <div class="menu-list hidden" id="menu-help-list" role="menu" aria-labelledby="menu-help">
+        <button role="menuitem" id="mi-about">Giới thiệu Zahu!Messenger</button>
+      </div>
+    </div>
+  </nav>
 
-  <main class="login-card">
-    <div class="tabs" role="tablist">
-      <button role="tab" id="tab-login" aria-selected="true" aria-controls="pane-login">Đăng nhập</button>
-      <button role="tab" id="tab-register" aria-selected="false" aria-controls="pane-register">Đăng ký</button>
-      <button role="tab" id="tab-recover" aria-selected="false" aria-controls="pane-recover">Quên mật khẩu</button>
+  <main class="login-pane">
+    <div class="login-logo">
+      <img class="logo-big" id="login-logo" src="logo-sleep.svg" alt="" aria-hidden="true" title="Chưa đăng nhập">
     </div>
 
-    <form id="pane-login" role="tabpanel" aria-labelledby="tab-login">
-      <label for="li-id">Nick, email hoặc số điện thoại</label>
+    <form id="pane-login" class="login-form" aria-label="Đăng nhập">
+      <label for="li-id">Nick Zahu!:</label>
       <input id="li-id" type="text" autocomplete="username" required>
-      <label for="li-pw">Mật khẩu</label>
+      <label for="li-pw">Mật khẩu:</label>
       <input id="li-pw" type="password" autocomplete="current-password" required>
-      <label class="check"><input id="li-remember" type="checkbox" checked> Ghi nhớ đăng nhập trên máy này</label>
+      <div class="center"><button type="button" class="link" id="tab-register">Đăng ký nick mới…</button></div>
+      <label class="check"><input id="li-remember-id" type="checkbox" checked> Ghi nhớ nick của tôi</label>
+      <label class="check"><input id="li-remember" type="checkbox" checked> Tự động đăng nhập</label>
+      <label class="check"><input id="li-invisible" type="checkbox"> Đăng nhập ở chế độ ẩn với mọi người</label>
       <div class="error" id="li-err" role="alert"></div>
-      <div class="row end"><button class="btn primary" type="submit" id="li-submit">Đăng nhập</button></div>
+      <div class="center"><button class="btn signin" type="submit" id="li-submit">Đăng nhập</button></div>
     </form>
 
-    <div id="pane-register" role="tabpanel" aria-labelledby="tab-register" class="hidden">
+    <div id="pane-register" class="login-form hidden" role="region" aria-labelledby="rg-title">
+      <h2 class="pane-title" id="rg-title">Đăng ký nick mới</h2>
       <form id="rg-step1">
-        <label for="rg-code">Mã mời (do quản trị viên cấp)</label>
+        <label for="rg-code">Mã mời (do quản trị viên cấp):</label>
         <input id="rg-code" type="text" autocomplete="off" placeholder="XXXX-XXXX-XXXX" required>
-        <label>Xác minh qua</label>
+        <label>Xác minh qua:</label>
         <label class="radio"><input type="radio" name="rg-ch" value="email" checked> Email</label>
         <label class="radio"><input type="radio" name="rg-ch" value="phone"> Số điện thoại</label>
-        <label for="rg-addr" id="rg-addr-label">Email</label>
+        <label for="rg-addr" id="rg-addr-label">Email:</label>
         <input id="rg-addr" type="email" required>
-        <div class="row end"><button class="btn primary" type="submit">Gửi mã xác thực</button></div>
+        <div class="center"><button class="btn signin" type="submit">Gửi mã xác thực</button></div>
       </form>
       <form id="rg-step2" class="hidden">
         <p class="hint" id="rg-sent"></p>
-        <label for="rg-otp">Mã xác thực 6 số</label>
+        <label for="rg-otp">Mã xác thực 6 số:</label>
         <input id="rg-otp" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code" required>
-        <div class="row end"><button class="btn" type="button" id="rg-back">Quay lại</button><button class="btn primary" type="submit">Xác minh</button></div>
+        <div class="center"><button class="btn" type="button" id="rg-back">Quay lại</button> <button class="btn signin" type="submit">Xác minh</button></div>
       </form>
       <form id="rg-step3" class="hidden">
-        <label for="rg-nick">Nick (3–32 ký tự: chữ không dấu, số, _)</label>
+        <label for="rg-nick">Nick (3–32 ký tự: chữ không dấu, số, _):</label>
         <input id="rg-nick" type="text" maxlength="32" pattern="[A-Za-z0-9_]{3,32}" required>
-        <label for="rg-pw">Mật khẩu (tối thiểu 10 ký tự)</label>
+        <label for="rg-pw">Mật khẩu (tối thiểu 10 ký tự):</label>
         <input id="rg-pw" type="password" minlength="10" autocomplete="new-password" required>
-        <label for="rg-pw2">Nhập lại mật khẩu</label>
+        <label for="rg-pw2">Nhập lại mật khẩu:</label>
         <input id="rg-pw2" type="password" minlength="10" autocomplete="new-password" required>
-        <div class="row end"><button class="btn primary" type="submit">Tạo tài khoản</button></div>
+        <div class="center"><button class="btn signin" type="submit">Tạo tài khoản</button></div>
       </form>
       <div class="error" id="rg-err" role="alert"></div>
+      <div class="center"><button type="button" class="link go-login">« Quay lại đăng nhập</button></div>
     </div>
 
-    <div id="pane-recover" role="tabpanel" aria-labelledby="tab-recover" class="hidden">
+    <div id="pane-recover" class="login-form hidden" role="region" aria-labelledby="rc-title">
+      <h2 class="pane-title" id="rc-title">Quên mật khẩu</h2>
       <form id="rc-step1">
-        <label for="rc-addr">Email hoặc số điện thoại đã đăng ký</label>
+        <label for="rc-addr">Email hoặc số điện thoại đã đăng ký:</label>
         <input id="rc-addr" type="text" required>
-        <div class="row end"><button class="btn primary" type="submit">Gửi mã khôi phục</button></div>
+        <div class="center"><button class="btn signin" type="submit">Gửi mã khôi phục</button></div>
       </form>
       <form id="rc-step2" class="hidden">
         <p class="hint">Nếu địa chỉ đã đăng ký, bạn sẽ nhận được mã khôi phục.</p>
-        <label for="rc-otp">Mã khôi phục 6 số</label>
+        <label for="rc-otp">Mã khôi phục 6 số:</label>
         <input id="rc-otp" type="text" inputmode="numeric" maxlength="6" required>
-        <label for="rc-pw">Mật khẩu mới (tối thiểu 10 ký tự)</label>
+        <label for="rc-pw">Mật khẩu mới (tối thiểu 10 ký tự):</label>
         <input id="rc-pw" type="password" minlength="10" autocomplete="new-password" required>
-        <div class="row end"><button class="btn primary" type="submit">Đặt lại mật khẩu</button></div>
+        <div class="center"><button class="btn signin" type="submit">Đặt lại mật khẩu</button></div>
       </form>
       <div class="error" id="rc-err" role="alert"></div>
+      <div class="center"><button type="button" class="link go-login">« Quay lại đăng nhập</button></div>
     </div>
   </main>
+
+  <footer class="login-foot"><button type="button" class="link" id="tab-recover">Quên mật khẩu?</button></footer>
+
+  <div class="about hidden" id="about" role="dialog" aria-modal="true" aria-labelledby="about-title">
+    <div class="about-box">
+      <img src="logo.svg" alt="" aria-hidden="true" class="about-logo">
+      <h2 id="about-title">Zahu<span class="bang">!</span>Messenger</h2>
+      <p>Ứng dụng chat hoài niệm cho nhóm bạn: nhắn tin, Buzz, biểu tượng cảm xúc, gọi video/thoại.</p>
+      <p class="hint">Tin nhắn tự xóa sau 30 ngày. Không lưu mật khẩu trên máy.</p>
+      <div class="center"><button class="btn signin" id="about-close">Đóng</button></div>
+    </div>
+  </div>
   <script type="module" src="login.js"></script>
 </body>
 </html>
