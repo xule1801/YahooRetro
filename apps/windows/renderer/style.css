@@ -182,3 +182,55 @@ label { display: block; font-weight: 600; margin: 10px 0 4px; color: var(--purpl
 .logo-big { width: 92px; height: 92px; filter: drop-shadow(0 3px 6px #0005); }
 .wordmark { margin-left: auto; font-weight: 800; font-style: italic; font-size: 15px; letter-spacing: .3px; text-shadow: 0 1px 0 #0004; white-space: nowrap; }
 .wordmark .bang { color: var(--focus); }
+
+/* ---------- ảnh đại diện ---------- */
+.avatar { display: block; object-fit: cover; border: 1px solid #0003; background: var(--purple-100); flex: none; }
+.avatar.small { width: 24px; height: 24px; border-radius: 3px; }
+.avatar.big { width: 48px; height: 48px; border-radius: 4px; }
+.avatar.huge { width: 96px; height: 96px; border-radius: 6px; }
+.my-avatar-btn { border: 2px solid #ffffffaa; padding: 0; border-radius: 6px; background: none; cursor: pointer; flex: none; line-height: 0; }
+.my-avatar-btn:hover { border-color: var(--focus); }
+.my-avatar-btn .avatar { border: 0; }
+.panel .row .avatar.big { margin-right: 4px; }
+.contact { padding-left: 14px; }
+
+/* ---------- cửa sổ chat: thanh gọi, avatar bên phải, công cụ, định dạng ---------- */
+.callbar { display: flex; gap: 14px; padding: 6px 12px; background: linear-gradient(180deg, #6a2f9f, #4f1d82); border-bottom: 1px solid var(--purple-900); }
+.call-btn { display: flex; flex-direction: column; align-items: center; gap: 2px; background: none; border: 0; color: var(--white); cursor: pointer; padding: 2px 4px; border-radius: 6px; font-size: 11px; }
+.call-btn:hover:not(:disabled) { background: #ffffff1c; }
+.call-btn:disabled { opacity: .45; cursor: default; }
+.call-ico { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center;
+  background: radial-gradient(circle at 35% 30%, #b68ae0, #6b2fae 60%, #3d1470); border: 1px solid #2a0a50; box-shadow: inset 0 1px 0 #ffffff55, 0 1px 2px #0006; }
+.call-lbl { text-shadow: 0 1px 0 #0006; }
+.chat-main { flex: 1; display: flex; min-height: 0; border-bottom: 1px solid var(--line); }
+.chat-main .history { border-bottom: 0; }
+.chat-side { width: 112px; flex: none; background: linear-gradient(var(--purple-100), var(--purple-50)); border-left: 1px solid var(--line); padding: 8px; display: flex; justify-content: center; align-items: flex-start; }
+.tool-btn { background: none; border: 1px solid transparent; border-radius: 4px; padding: 3px 4px; cursor: pointer; line-height: 0; }
+.tool-btn:hover, .tool-btn.on { border-color: var(--purple-500); background: var(--white); }
+.formatbar { display: flex; gap: 4px; align-items: center; padding: 4px 8px; background: linear-gradient(#fff, #ece2f8); border-top: 1px solid var(--line); }
+.formatbar select { width: auto; padding: 2px 4px; font-size: 12px; }
+.formatbar #fmt-font { min-width: 130px; }
+.fmt-btn { width: 26px; height: 24px; border: 1px solid var(--line); border-radius: 3px; background: var(--white); cursor: pointer; font-family: "Times New Roman", serif; font-size: 14px; }
+.fmt-btn.on { background: var(--purple-200); border-color: var(--purple-600); }
+.color-pick { margin: 0; display: inline-flex; }
+.color-pick input { width: 28px; height: 24px; padding: 0 2px; border: 1px solid var(--line); border-radius: 3px; background: var(--white); cursor: pointer; }
+.btn.danger { background: linear-gradient(#e85a5a, #b52a2a); color: var(--white); border-color: #8a1a1a; }
+
+/* ảnh trong chat */
+.msg.has-img .img-wrap { display: block; margin: 3px 0 2px 8px; }
+.chat-img { display: block; max-width: min(100%, 320px); height: auto; border: 1px solid var(--line); border-radius: 4px; cursor: zoom-in; background: var(--purple-50); }
+.chat-img.missing { min-height: 40px; min-width: 60px; cursor: default; }
+.caption { color: var(--ink); margin-top: 2px; }
+.lightbox { position: fixed; inset: 0; background: #000c; display: grid; place-items: center; z-index: 20; cursor: zoom-out; }
+.lightbox img { max-width: 96%; max-height: 96%; box-shadow: 0 6px 30px #000; }
+
+/* cuộc gọi */
+.callpanel { background: #1b0d2e; color: var(--white); padding: 6px; display: flex; flex-direction: column; gap: 4px; }
+.call-stage { position: relative; height: 300px; background: #000; border-radius: 6px; overflow: hidden; display: grid; place-items: center; }
+#remote-video { width: 100%; height: 100%; object-fit: contain; background: #000; }
+#local-video { position: absolute; right: 8px; bottom: 8px; width: 120px; height: 90px; object-fit: cover; border: 2px solid #fff8; border-radius: 4px; background: #222; transform: scaleX(-1); }
+.call-avatar { width: 120px; height: 120px; border-radius: 10px; }
+.call-info { display: flex; justify-content: space-between; font-size: 12px; padding: 0 2px; }
+.call-timer { font-variant-numeric: tabular-nums; opacity: .85; }
+.call-actions { display: flex; gap: 6px; justify-content: center; }
+.callline { color: #1b5fb4; font-style: italic; margin: 4px 0; }

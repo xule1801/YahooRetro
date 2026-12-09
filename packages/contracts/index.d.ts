@@ -17,3 +17,13 @@ export declare const EventType: Readonly<Record<"FRIEND_REQUEST" | "FRIEND_ACCEP
 export declare const Smileys: ReadonlyArray<{ code: string; id: string; label: string; aliases?: readonly string[] }>;
 export declare function tokenizeSmileys(text: string): Array<{ type: "text"; text: string } | { type: "smiley"; id: string; code: string }>;
 export declare function normalizeNick(nick: string): string;
+export declare const Media: Readonly<{
+  AVATAR_SIZE: number; AVATAR_MAX_BYTES: number; IMAGE_MAX_WIDTH: number; IMAGE_MAX_HEIGHT: number;
+  IMAGE_MAX_BYTES: number; CAPTION_MAX_CHARS: number; CALL_SIGNAL_MAX_BYTES: number;
+}>;
+export declare function imageInfo(bytes: Uint8Array | ArrayBuffer): { mime: "image/png" | "image/jpeg"; width: number; height: number } | null;
+export declare function fitWithin(width: number, height: number, maxW: number, maxH: number): { width: number; height: number };
+export type TextStyleT = { font?: string; size?: number; color?: string; bold?: true; italic?: true; underline?: true };
+export declare const TextStyle: Readonly<{ FONTS: readonly string[]; SIZES: readonly number[]; DEFAULT: Readonly<Required<{ font: string; size: number; color: string; bold: boolean; italic: boolean; underline: boolean }>> }>;
+export declare function cleanStyle(s: unknown): TextStyleT | null;
+export declare const CallSignal: readonly string[];

@@ -1,10 +1,12 @@
-import { yc, $, el, errText, MODE_LABEL, applySettings, playBuzz } from "./common.js";
+import { yc, $, el, errText, MODE_LABEL, applySettings, playBuzz, avatarImg, setAvatarSrc, makeAvatar, DEFAULT_AVATAR } from "./common.js";
 
 let state = await applySettings();
 let view = { groups: [] };
 const collapsed = new Set();
 
 $("#my-nick").textContent = state.me?.nick ?? "";
+showMyAvatar();
+function showMyAvatar() { if (state.me) setAvatarSrc($("#my-avatar"), state.me.userId, state.me.avatarVersion); }
 $("#my-mode").value = state.mode;
 $("#my-status").value = state.statusText;
 setMyDot(state.mode);
@@ -46,6 +48,7 @@ function contactRow(c) {
     ondblclick: () => yc.app("openChat", c.userId),
     onkeydown: (e) => { if (e.key === "Enter") yc.app("openChat", c.userId); },
   },
+  avatarImg(c.userId, c.avatarVersion, "small"),
   el("span", { class: `dot ${c.mode}`, title: MODE_LABEL[c.mode], "aria-hidden": "true" }),
   el("div", { class: "who" }, el("div", { class: "nick", text: c.nick }), c.statusText ? el("div", { class: "st", text: c.statusText }) : null),
   el("span", { class: "cactions" },
@@ -123,7 +126,15 @@ async function menuPanel() {
   const nick = el("input", { type: "text", maxlength: "32", value: state.me?.nick ?? "", "aria-label": "Nick mới" });
   const blocks = el("div");
   const err = errBox();
+  const preview = el("img", { class: "avatar big", src: DEFAULT_AVATAR, alt: "Hình đại diện hiện tại" });
+  if (state.me) setAvatarSrc(preview, state.me.userId, state.me.avatarVersion);
   openPanel("Tài khoản và cài đặt",
+    el("label", { text: "Hình đại diện (tự cắt vuông và thu về 256×256)" }),
+    el("div", { class: "row" }, preview,
+      el("button", { class: "btn small", id: "btn-avatar-pick", text: "Chọn ảnh…", onclick: () => $("#avatar-file").click() }),
+      el("button", { class: "btn small", text: "Xóa ảnh", disabled: !state.me?.avatarVersion, onclick: async () => {
+        try { await yc.call("removeAvatar"); err.textContent = ""; menuPanel(); } catch (e) { err.textContent = errText(e); }
+      } })),
     el("label", { text: "Thêm nhóm" }), el("div", { class: "row" }, groupName,
       el("button", { class: "btn small", text: "Tạo", onclick: async () => { try { await yc.call("createGroup", groupName.value.trim()); groupName.value = ""; err.textContent = ""; } catch (e) { err.textContent = errText(e); } } })),
     el("label", { text: "Đổi nick (nick cũ được giữ 30 ngày)" }), el("div", { class: "row" }, nick,
@@ -163,6 +174,18 @@ async function addFriend() {
   } catch (e) { status(e.code === "NOT_FOUND" ? `Không tìm thấy nick "${nick}".` : errText(e), true); }
 }
 $("#btn-requests").addEventListener("click", requestsPanel);
+$("#btn-my-avatar").addEventListener("click", () => $("#avatar-file").click());
+$("#avatar-file").addEventListener("change", async () => {
+  const f = $("#avatar-file").files?.[0];
+  $("#avatar-file").value = "";
+  if (!f) return;
+  try {
+    status("Đang cập nhật hình đại diện…");
+    await yc.call("setAvatar", await makeAvatar(f));
+    status("Đã đổi hình đại diện.");
+    if (!$("#panel").classList.contains("hidden") && $("#btn-avatar-pick")) menuPanel();
+  } catch (e) { status(errText(e), true); }
+});
 $("#btn-menu").addEventListener("click", menuPanel);
 
 yc.on((name, p) => {
@@ -171,7 +194,7 @@ yc.on((name, p) => {
     const map = { online: ["Đã kết nối", false], offline: ["Mất kết nối", true], reconnecting: ["Mất kết nối — đang thử lại…", true], error: [`Lỗi kết nối: ${p.message ?? ""}`, true] };
     status(...(map[p.state] ?? [p.state, false]));
   } else if (name === "requests-changed") { yc.call("listRequests").then((r) => updateBadge(r.incoming.length)).catch(() => {}); status("Bạn có lời mời kết bạn mới."); }
-  else if (name === "me") $("#my-nick").textContent = p.nick;
+  else if (name === "me") { state.me = p; $("#my-nick").textContent = p.nick; showMyAvatar(); }
   else if (name === "play-buzz") playBuzz();
 });
 

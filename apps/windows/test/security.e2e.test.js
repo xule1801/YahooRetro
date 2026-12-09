@@ -67,7 +67,9 @@ test("1. Tin nhắn/dòng trạng thái chứa mã HTML/JS độc hại: chỉ h
   await sleep(500);
   for (const page of [chat, contacts]) {
     assert.equal(await page.evaluate(() => window.__pwned), undefined);
-    assert.equal(await page.locator("#history img, #history script, #history iframe, #history a, #history style, #list img, #list script").count(), 0);
+    // Ảnh hợp lệ duy nhất trong danh bạ là ảnh đại diện do app tạo (ảnh mặc định của app hoặc data: từ server).
+    assert.equal(await page.locator("#history img, #history script, #history iframe, #history a, #history style, #list img:not(.avatar), #list script").count(), 0);
+    for (const src of await page.locator("#list img.avatar").evaluateAll((xs) => xs.map((x) => x.getAttribute("src")))) assert.match(src, /^(avatar-default\.svg|data:image\/(jpeg|png);base64,)/);
   }
   // Mã độc hiện ra dưới dạng CHỮ (một số đoạn như ":p" trong "javascript:parent" được đổi thành smiley — vô hại).
   const shown = (await chat.locator(".msg.in .body").allTextContents()).join(" | ");
@@ -103,7 +105,7 @@ test("4. Không tự mở trình duyệt/liên kết ngoài, không điều hư�
   assert.equal(app.windows().filter((w) => /evil|calc/.test(w.url())).length, 0);
 });
 
-test("5. Trang không xin được camera, micro, vị trí, thông báo, đọc clipboard (từ chối mặc định)", async () => {
+test("5. Trang không xin được camera, micro (khi không có cuộc gọi), vị trí, thông báo, đọc clipboard (từ chối mặc định)", async () => {
   const r = await chat.evaluate(async () => {
     const out = {};
     out.media = await navigator.mediaDevices.getUserMedia({ audio: true }).then(() => "granted", (e) => "denied:" + e.name);

@@ -40,7 +40,11 @@ Nguồn sự thật cho mã lỗi, hằng số, namespace: [`packages/contracts/
 | `POST /v1/auth/logout` | → `204` |
 | `POST /v1/auth/recovery/start` `{address}` | → luôn `202 {recoveryId}` |
 | `POST /v1/auth/recovery/complete` `{recoveryId, otp, newPassword}` | → `204`. Thu hồi mọi phiên (kể cả quyền Realtime/RPC, ngay lập tức), gửi sự kiện `session.revoked` |
-| `GET /v1/me` | → `{userId, nick, channel}` |
+| `GET /v1/me` | → `{userId, nick, channel, avatarVersion}` (`avatarVersion`: chuỗi, đổi mỗi lần đổi ảnh; `null` = chưa có ảnh) |
+| `PUT /v1/me/avatar` `{data: base64}` | → `{avatarVersion}`. Chỉ nhận JPEG/PNG **đúng 256×256**, tối đa 200 KB (server đọc kích thước thật từ header ảnh). Bạn bè nhận sự kiện `contacts.changed` |
+| `DELETE /v1/me/avatar` | → `204` |
+| `GET /v1/users/:userId/avatar` | → `{mime, data: base64, avatarVersion}`. Chỉ ảnh của mình hoặc của bạn bè; trường hợp khác `404` |
+| `POST /v1/messages/image` `{toUserId, originId, data: base64, caption?}` | → `201 {id, originId, ts}`. JPEG/PNG tối đa **640×480**, 400 KB; chú thích tối đa 500 ký tự. Chống trùng theo `originId` như tin văn bản; chỉ gửi cho bạn bè (`403 NOT_FRIENDS`). Ảnh quá cỡ: `400`; thân request quá lớn: `413` |
 | `PUT /v1/me/password` `{currentPassword, newPassword}` | → `204`, thu hồi các phiên khác |
 | `PUT /v1/me/nick` `{nick}` | → `{userId, nick}`. Nick cũ được giữ 30 ngày (chủ cũ vẫn lấy lại được). Bạn bè nhận sự kiện `nick.changed` |
 | `GET /v1/users/lookup?nick=` | → `{userId, nick}` hoặc `404`. So khớp chính xác, không phân biệt hoa/thường. Không trả trạng thái |
@@ -50,7 +54,7 @@ Nguồn sự thật cho mã lỗi, hằng số, namespace: [`packages/contracts/
 | `POST /v1/friend-requests/:id/accept\|decline\|cancel` | → `204`. Chỉ người nhận được accept/decline, chỉ người gửi được cancel; trường hợp khác trả `404` |
 | `DELETE /v1/friends/:userId` | → `204`, gỡ liên kết hai chiều |
 | `POST /v1/blocks` `{userId}` / `DELETE /v1/blocks/:userId` / `GET /v1/blocks` | Chặn: gỡ bạn, hủy lời mời mình đã gửi, ẩn lời mời từ người bị chặn |
-| `GET /v1/contacts` | → `{groups: [{groupId, name, isDefault, contacts: [{userId, nick}]}]}`. Hiện diện lấy qua Realtime Presence, không qua REST |
+| `GET /v1/contacts` | → `{groups: [{groupId, name, isDefault, contacts: [{userId, nick, avatarVersion}]}]}`. Hiện diện lấy qua Realtime Presence, không qua REST |
 | `POST /v1/groups` `{name}` / `PATCH /v1/groups/:id` / `DELETE /v1/groups/:id` | Nhóm của riêng mỗi người. Xóa nhóm thì bạn bè trong nhóm chuyển về nhóm mặc định; không xóa được nhóm mặc định |
 | `PUT /v1/contacts/:userId/group` `{groupId}` | Chuyển một bạn sang nhóm khác |
 | `POST /v1/buzz` `{toUserId}` | → `202 {buzzId, expiresAt}` (hạn 5 giây) \| `409 RECIPIENT_UNAVAILABLE` (Offline, Ẩn hoặc quá 60 giây không có nhịp tim) \| `429` \| `403 NOT_FRIENDS`. Không xếp hàng, không phát lại |
@@ -62,10 +66,12 @@ Quản trị (mã mời, khóa tài khoản, purge, backup) **chỉ có qua CLI 
 
 | Kênh / RPC | Ý nghĩa |
 |---|---|
-| Kênh private `user:<myId>`, broadcast | Chỉ chủ nhân đọc được; chỉ server phát (client không có quyền phát). Sự kiện: `message` `{id, from, to, originId, body, ts}`; `receipt` `{id, originId, peer}`; `buzz` `{from, id, expires}` (client bỏ qua nếu đã quá `expires`); `event` `{type}` với `friend.request`, `friend.accepted`, `friend.removed`, `contacts.changed`, `nick.changed`, `session.revoked` |
+| Kênh private `user:<myId>`, broadcast | Chỉ chủ nhân đọc được; chỉ server phát (client không có quyền phát). Sự kiện: `message` `{id, from, to, originId, body, ts, kind: text|image, style, image}` (ảnh: `image = {mime, width, height, bytes}`, dữ liệu ảnh tải riêng bằng `yc_message_image`); `call` `{from, callId, kind, data, self?, peer?}` (tín hiệu cuộc gọi); `receipt` `{id, originId, peer}`; `buzz` `{from, id, expires}` (client bỏ qua nếu đã quá `expires`); `event` `{type}` với `friend.request`, `friend.accepted`, `friend.removed`, `contacts.changed`, `nick.changed`, `session.revoked` |
 | Kênh private `presence:<userId>`, presence | Chủ nhân `track({mode: online|busy|away, status})`; chỉ bạn bè được nghe. **Ẩn = không track** (bạn bè thấy Offline) nhưng vẫn nghe `user:<myId>`. Bên nhận chỉ chấp nhận mode hợp lệ và cắt `status` ở 140 ký tự |
-| RPC `yc_send_message(p_to, p_origin_id, p_body)` | → `{id, originId, ts}` = server **đã lưu** (giờ server). Chỉ gửi được cho bạn bè (`NOT_FRIENDS`). Gửi lại cùng `originId` → trả lại đúng kết quả cũ, không lưu thêm. Tối đa 4000 ký tự |
-| RPC `yc_history(p_after_ts?, p_after_id?, p_limit?)` | Tin của mình (gửi + nhận) trong hạn 30 ngày, phân trang theo `(ts, id)`, tối đa 1000/lần |
+| RPC `yc_send_message(p_to, p_origin_id, p_body, p_style?)` | → `{id, originId, ts}` = server **đã lưu** (giờ server). Chỉ gửi được cho bạn bè (`NOT_FRIENDS`). Gửi lại cùng `originId` → trả lại đúng kết quả cũ, không lưu thêm. Tối đa 4000 ký tự. `p_style` `{font, size, color, bold, italic, underline}` được server chuẩn hóa (`app.clean_style`: chỉ phông/cỡ trong danh sách `TextStyle` của contracts, màu `#rrggbb`); giá trị lạ bị bỏ |
+| RPC `yc_history(p_after_ts?, p_after_id?, p_limit?)` | Tin của mình (gửi + nhận) trong hạn 30 ngày, phân trang theo `(ts, id)`, tối đa 1000/lần. Có thêm cột `kind`, `style`, `image` |
+| RPC `yc_message_image(p_id)` | → `{mime, data: base64}` của một tin ảnh. Chỉ người gửi/người nhận, chỉ khi tin còn hạn; trường hợp khác `NOT_FOUND`. Ảnh bị xóa cùng tin sau 30 ngày |
+| RPC `yc_call_signal(p_to, p_call_id, p_kind, p_data)` | Chuyển tiếp tín hiệu WebRTC tới bạn bè, **không lưu**. `p_kind`: `invite` `{sdp, video}` \| `accept` `{sdp}` \| `decline` \| `cancel` \| `busy` \| `end` \| `ice` `{candidate}`. `p_data` tối đa 16 KB. `accept`/`decline` còn được gửi về các máy khác của chính mình (`self: true`) để ngừng đổ chuông |
 | RPC `yc_ack_delivered(p_ids uuid[])` | Người nhận xác nhận **đã chuyển** → người gửi nhận `receipt`. Client đang Ẩn không gọi |
 | RPC `yc_heartbeat(p_mode)` | Nhịp tim ~25 giây/lần (`online|busy|away|invisible|offline`); dùng để quyết định Buzz |
 

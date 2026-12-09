@@ -9,6 +9,7 @@ import type { SupabaseAuth } from "./supabase-auth.ts";
 import { AppError } from "./errors.ts";
 import { accountRoutes } from "./modules/accounts.ts";
 import { socialRoutes } from "./modules/social.ts";
+import { mediaRoutes } from "./modules/media.ts";
 
 export interface Deps {
   db: Db; clock: Clock; config: Config; otp: OtpSender; sbAuth: SupabaseAuth;
@@ -52,5 +53,6 @@ export async function buildApp(deps: Deps) {
 
   accountRoutes(app, deps);
   socialRoutes(app, deps);
+  mediaRoutes(app, deps);
   return app;
 }
