@@ -112,7 +112,7 @@ Yêu cầu của chủ dự án (kèm 3 ảnh mẫu):
 - Ruling: "Ghi nhớ nick của tôi" chỉ nhớ nick; **không** lưu mật khẩu (giữ nguyên nguyên tắc cũ). "Tự động đăng nhập" là tùy chọn `rememberMe` cũ (lưu phiên mã hóa DPAPI).
 - Ruling: Trạng thái "đã chuyển" (tin tới máy bạn) giờ hiển thị chung là "đã gửi" theo yêu cầu chỉ có hai trạng thái; dữ liệu `delivered` vẫn giữ.
 - Ruling: Tin xem lúc đang Ẩn không bao giờ chuyển thành "đã xem" với người gửi.
-- Chưa làm: `npm run db:push` migration mới lên Supabase thật, deploy Vercel, build lại bộ cài. **Client mới cần migration mới** (RPC `yc_ack_read`); client cũ vẫn chạy được với DB mới.
+- Đã làm theo yêu cầu (2026-12-09): commit `4fb41d6` và push nhánh `vercel-host`; `db:push` migration `20261209000002_read_receipts.sql` lên Supabase thật (qivlhvxrhjupiuhpoxwq); build bộ cài `apps/windows/dist/ZahuMessenger Setup 0.1.0.exe` (apiBase `https://yahoo-retro.vercel.app`, chưa ký số), test fuse/chống sửa trên exe 5/5. Code API không đổi nên Vercel không cần deploy lại. **Chưa** gộp vào `main`.
 
 ## Việc còn mở (cần người dùng quyết định)
 1. ~~Tên sản phẩm chính thức~~ — đã chốt "Zahu!Messenger" (2026-11-20); còn cần đánh giá rủi ro nhãn hiệu (xem licenses.md).
