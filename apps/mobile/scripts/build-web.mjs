@@ -11,9 +11,10 @@ import { injectMobile } from "./inject.mjs";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, "..");
 const RENDERER = join(ROOT, "../windows/renderer");
-// YC_WWW_OUT / YC_API_BASE: chỉ dùng cho test E2E (dựng bản trỏ sang API local vào thư mục riêng).
+// YC_WWW_OUT / YC_MOBILE_TEST_API_BASE: chỉ dùng cho test (dựng bản trỏ sang API local). Tên riêng để không trùng
+// YC_API_BASE của bản Windows — bản phát hành không bao giờ bị trỏ sai máy chủ do biến môi trường có sẵn.
 const OUT = process.env.YC_WWW_OUT ?? join(ROOT, "www");
-const API_OVERRIDE = process.env.YC_API_BASE ?? null;
+const API_OVERRIDE = process.env.YC_MOBILE_TEST_API_BASE || null;
 const SRC = join(ROOT, "src");
 
 // contracts dùng chung → renderer/vendor (như sync-contracts của bản Windows)

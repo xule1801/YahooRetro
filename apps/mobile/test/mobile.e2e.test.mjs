@@ -61,7 +61,7 @@ before(async () => {
   api = await startApi(18090);
   server = await serve(api.base);
   base = `http://127.0.0.1:${server.address().port}`;
-  execFileSync(process.execPath, [resolve(HERE, "../scripts/build-web.mjs")], { env: { ...process.env, YC_WWW_OUT: WWW, YC_API_BASE: base }, stdio: "inherit" });
+  execFileSync(process.execPath, [resolve(HERE, "../scripts/build-web.mjs")], { env: { ...process.env, YC_WWW_OUT: WWW, YC_MOBILE_TEST_API_BASE: base }, stdio: "inherit" });
   const A = new ChatCore({ apiBase: api.base, insecureTls: true });
   B = new ChatCore({ apiBase: api.base, insecureTls: true });
   aMe = await newUser(A, `MbAn_${run}`);

@@ -12,6 +12,13 @@ export function toNativeRequest(url, init = {}) {
   if (init.body !== undefined && init.body !== null) {
     // Lõi luôn gửi JSON (content-type: application/json). CapacitorHttp tự mã hóa lại đối tượng thành JSON.
     req.data = typeof init.body === "string" ? JSON.parse(init.body) : init.body;
+  } else if (["POST", "PUT", "PATCH", "DELETE"].includes(req.method)) {
+    // HTTP gốc của Android tự gắn "Content-Type: application/x-www-form-urlencoded" cho POST/DELETE không body →
+    // API (Fastify) trả 400 "Yêu cầu không hợp lệ" (vd. POST /v1/realtime/session sau đăng nhập → không kết nối được).
+    // Luôn gửi JSON rỗng {} kèm content-type JSON: API chấp nhận và bỏ qua body ở các route không cần body.
+    for (const k of Object.keys(headers)) if (k.toLowerCase() === "content-type") delete headers[k];
+    headers["content-type"] = "application/json";
+    req.data = {};
   }
   return req;
 }

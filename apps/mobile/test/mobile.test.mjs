@@ -19,6 +19,13 @@ test("toNativeRequest: JSON body → đối tượng, giữ header, chỉ https"
   assert.equal(r.headers.authorization, "Bearer x");
   assert.equal(r.responseType, "text");
   assert.equal(toNativeRequest("https://a.b/x").data, undefined);
+  // POST/DELETE không body (vd. /v1/realtime/session, xóa bạn): phải gửi JSON {} — Android tự gắn content-type form → API trả 400.
+  for (const method of ["POST", "DELETE", "PUT", "PATCH"]) {
+    const n = toNativeRequest("https://a.b/v1/realtime/session", { method, headers: { authorization: "Bearer t" } });
+    assert.deepEqual(n.data, {}, method);
+    assert.equal(n.headers["content-type"], "application/json", method);
+    assert.equal(n.headers.authorization, "Bearer t");
+  }
   assert.throws(() => toNativeRequest("http://evil.example.com/x"), /không mã hóa/);
   assert.doesNotThrow(() => toNativeRequest("http://10.0.2.2:8090/x")); // máy ảo Android → máy phát triển
 });

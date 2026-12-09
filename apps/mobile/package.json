@@ -1,7 +1,7 @@
 {
   "name": "zahu-messenger-mobile",
   "productName": "Zahu!Messenger",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Zahu!Messenger cho iPhone và Android (Capacitor) — dùng lại lõi chat và giao diện của bản Windows",
   "private": true,
   "type": "module",
