@@ -12,7 +12,7 @@
     "start": "node scripts/start.js",
     "test": "node --test test/core.test.js test/smileys.test.js",
     "test:e2e": "node --test --test-concurrency=1 test/core.e2e.test.js",
-    "test:ui": "node --test --test-concurrency=1 test/ui.e2e.test.js test/session.e2e.test.js test/security.e2e.test.js test/features.e2e.test.js test/call.e2e.test.js",
+    "test:ui": "node --test --test-concurrency=1 test/ui.e2e.test.js test/session.e2e.test.js test/security.e2e.test.js test/features.e2e.test.js test/call.e2e.test.js test/status-read.e2e.test.js",
     "predist": "npm run sync-contracts",
     "dist": "electron-builder --win nsis --x64",
     "icon": "node scripts/run-electron.js scripts/render-icon.cjs",

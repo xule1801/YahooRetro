@@ -11,6 +11,13 @@ import { imageInfo, cleanStyle, Media, CallSignal } from "../renderer/vendor/con
 
 const HEARTBEAT_MS = 25_000; // server coi offline sau 60 giây không có nhịp tim (Buzz)
 const IMAGE_CACHE_MAX = 80; // số ảnh chat giữ trong bộ nhớ (tải lại từ server khi cần)
+// Supabase Realtime cho mỗi kết nối tối đa 5 lần track/untrack trong 30 giây (CLIENT_PRESENCE_MAX_CALLS/WINDOW_MS);
+// vượt → server ĐÓNG kênh presence ("Client presence rate limit exceeded") và bạn bè thấy mình Offline mãi.
+// Client tự giới hạn 4 lần/30 giây, gộp các lần đổi liên tiếp (chỉ gửi trạng thái mới nhất).
+const PRESENCE_MAX_CALLS = 4;
+const PRESENCE_WINDOW_MS = 30_000;
+const PRESENCE_RETRY_MS = 5_000; // kênh presence bị đóng/lỗi → tạo lại sau chừng này
+const delay = (ms) => new Promise((r) => { const t = setTimeout(r, ms); t.unref?.(); });
 
 const toB64 = (u8) => Buffer.from(u8).toString("base64");
 const dataUrl = (mime, b64) => `data:${mime};base64,${b64}`;
@@ -43,9 +50,13 @@ export class ChatCore extends EventEmitter {
     this.friendChannels = new Map(); // userId → RealtimeChannel presence:<userId>
     this.heartbeatTimer = null;
     this.presenceKey = randomUUID(); // mỗi máy/phiên một khóa presence
+    this.presenceCalls = []; // thời điểm các lần track/untrack gần đây (tự giới hạn tần suất)
+    this.presenceDirty = false; this.presenceSending = null; this.presenceRetry = null;
     this.avatars = new Map(); // userId → {version, url}
     this.images = new Map(); // originId → data URL (LRU)
     this.outImages = new Map(); // originId → base64 của ảnh đang chờ gửi (để gửi lại khi có mạng)
+    this.unread = new Map(); // peer → Set<originId> tin đến chưa xem (nick in đậm trong danh bạ)
+    this.readQueue = new Set(); // id tin đã xem lúc mất mạng — báo server khi kết nối lại
   }
 
   // ------------------------------------------------------------- HTTP API
@@ -97,7 +108,7 @@ export class ChatCore extends EventEmitter {
     await this.disconnect();
     try { await sb?.auth.signOut({ scope: "local" }); } catch { /* */ }
     this.token = null; this.me = null; this.messages.clear(); this.presence.clear();
-    this.avatars.clear(); this.images.clear(); this.outImages.clear();
+    this.avatars.clear(); this.images.clear(); this.outImages.clear(); this.unread.clear(); this.readQueue.clear();
   }
   async changeNick(nick) { const r = await this.api("PUT", "/v1/me/nick", { nick }); this.me.nick = r.nick; this.emit("me", this.me); return r; }
   changePassword(currentPassword, newPassword) { return this.api("PUT", "/v1/me/password", { currentPassword, newPassword }); }
@@ -145,7 +156,7 @@ export class ChatCore extends EventEmitter {
   contactsView() {
     return {
       groups: this.contacts.groups.map((g) => ({
-        ...g, contacts: g.contacts.map((c) => ({ ...c, ...(this.presence.get(c.userId) ?? { mode: "offline", statusText: "" }) })),
+        ...g, contacts: g.contacts.map((c) => ({ ...c, ...(this.presence.get(c.userId) ?? { mode: "offline", statusText: "" }), unread: this.unread.get(c.userId)?.size ?? 0 })),
       })),
     };
   }
@@ -208,6 +219,7 @@ export class ChatCore extends EventEmitter {
     this.ensureOwnPresence();
     this.syncFriendChannels();
     await this.sendOwnPresence();
+    await this.flushReads();
     await this.syncHistory().catch((e) => this.emit("warn", "history: " + e.message));
     await this.resendPending();
   }
@@ -215,6 +227,8 @@ export class ChatCore extends EventEmitter {
   async disconnect() {
     const sb = this.sb; this.sb = null; this.online = false;
     clearInterval(this.heartbeatTimer); this.heartbeatTimer = null;
+    clearTimeout(this.presenceRetry); this.presenceRetry = null;
+    this.presenceCalls = []; // kết nối mới → server đếm hạn mức lại từ đầu
     if (sb) {
       // Báo offline ngay để Buzz tới mình bị từ chối (không chờ 60 giây hết nhịp tim).
       await Promise.race([sb.rpc("yc_heartbeat", { p_mode: "offline" }), new Promise((r) => setTimeout(r, 1500))]).catch(() => {});
@@ -230,10 +244,35 @@ export class ChatCore extends EventEmitter {
   // ------------------------------------------------------------- Hiện diện
   ensureOwnPresence() {
     if (!this.sb || this.ownPresence) return;
-    const ch = this.sb.channel(`presence:${this.me.userId}`, { config: { private: true, presence: { key: this.presenceKey } } });
+    const sb = this.sb;
+    const ch = sb.channel(`presence:${this.me.userId}`, { config: { private: true, presence: { key: this.presenceKey } } });
+    // sent: trạng thái đã track thành công trên kênh này ("null" = chưa track gì = với bạn bè là Offline/Ẩn).
+    const op = { ch, sent: "null" };
     ch.on("presence", { event: "sync" }, () => {});
+    // Server từ chối/đóng kênh (vượt giới hạn, lỗi quyền…) → bỏ kênh, tạo lại và gửi lại trạng thái.
+    ch.on("system", {}, (m) => { if (m?.status === "error" && this.ownPresence === op) this.dropOwnPresence(op); });
     // Không treo mãi nếu chưa vào được kênh (mất mạng): sau 10 giây vẫn đi tiếp, lần đổi trạng thái sau sẽ thử lại.
-    this.ownPresence = { ch, ready: new Promise((resolve) => { ch.subscribe((st) => { if (st === "SUBSCRIBED") resolve(); }); setTimeout(resolve, 10_000); }) };
+    op.ready = new Promise((resolve) => {
+      ch.subscribe((st) => {
+        if (st === "SUBSCRIBED") resolve();
+        else if ((st === "CLOSED" || st === "CHANNEL_ERROR") && this.ownPresence === op && this.sb === sb) this.dropOwnPresence(op);
+      });
+      delay(10_000).then(resolve);
+    });
+    this.ownPresence = op;
+  }
+  dropOwnPresence(op) {
+    if (this.ownPresence !== op) return;
+    this.ownPresence = null;
+    this.sb?.removeChannel(op.ch).catch(() => {});
+    clearTimeout(this.presenceRetry);
+    this.presenceRetry = setTimeout(() => { this.presenceRetry = null; this.sendOwnPresence().catch(() => {}); }, PRESENCE_RETRY_MS);
+    this.presenceRetry.unref?.();
+  }
+  /** Chờ bao lâu nữa mới được track/untrack mà không vượt giới hạn của server (0 = gửi ngay). */
+  presenceWaitMs(now = Date.now()) {
+    this.presenceCalls = this.presenceCalls.filter((t) => now - t < PRESENCE_WINDOW_MS);
+    return this.presenceCalls.length < PRESENCE_MAX_CALLS ? 0 : PRESENCE_WINDOW_MS - (now - this.presenceCalls[0]) + 50;
   }
   /** Nghe presence của từng người bạn; thêm/bỏ kênh khi danh bạ đổi. */
   syncFriendChannels() {
@@ -261,18 +300,37 @@ export class ChatCore extends EventEmitter {
   async setPresence(mode, statusText = this.statusText) {
     presenceForMode(mode); // kiểm tra hợp lệ
     this.mode = mode; this.statusText = String(statusText ?? "").slice(0, 140);
-    await this.sendOwnPresence();
+    // Đổi trạng thái liên tục: gửi ngay nếu còn hạn mức, không thì chờ (không làm treo giao diện).
+    await Promise.race([this.sendOwnPresence(), delay(3000)]);
     this.emit("me-presence", { mode: this.mode, statusText: this.statusText });
   }
+  /** Gửi trạng thái HIỆN TẠI của mình lên kênh presence. Gọi chồng nhau → một vòng gửi duy nhất, luôn gửi bản mới nhất. */
   async sendOwnPresence() {
     if (!this.sb || !this.online) return;
     await this.heartbeat().catch(() => {});
-    this.ensureOwnPresence();
-    await this.ownPresence.ready;
-    const p = presenceForMode(this.mode, this.statusText);
-    // Ẩn: rút presence (bạn bè thấy Offline). Kênh user:<me> vẫn mở để nhận tin.
-    if (p === null) await this.ownPresence.ch.untrack();
-    else await this.ownPresence.ch.track(p);
+    this.presenceDirty = true;
+    if (this.presenceSending) return this.presenceSending;
+    this.presenceSending = (async () => {
+      try {
+        while (this.presenceDirty && this.sb && this.online) {
+          this.presenceDirty = false;
+          this.ensureOwnPresence();
+          const op = this.ownPresence;
+          await op.ready;
+          if (this.ownPresence !== op) { this.presenceDirty = true; continue; }
+          const p = presenceForMode(this.mode, this.statusText);
+          const key = JSON.stringify(p);
+          if (op.sent === key) continue;
+          const wait = this.presenceWaitMs();
+          if (wait > 0) { this.presenceDirty = true; await delay(wait); continue; }
+          this.presenceCalls.push(Date.now());
+          // Ẩn: rút presence (bạn bè thấy Offline). Kênh user:<me> vẫn mở để nhận tin.
+          const r = p === null ? await op.ch.untrack() : await op.ch.track(p);
+          if (r === "ok") op.sent = key;
+        }
+      } finally { this.presenceSending = null; }
+    })();
+    return this.presenceSending;
   }
   heartbeat() {
     if (!this.sb) return Promise.resolve();
@@ -285,6 +343,11 @@ export class ChatCore extends EventEmitter {
   onBroadcast(event, p) {
     if (event === "message") return this.onMessage(p);
     if (event === "receipt") return this.updateStatus(p.peer, p.originId, "delivered");
+    if (event === "seen") {
+      if (typeof p?.peer !== "string" || typeof p.originId !== "string") return;
+      if (p.self === true) { if (this.unread.get(p.peer)?.delete(p.originId)) this.emitUnread(p.peer); return; } // đã xem trên máy khác của mình
+      return this.updateStatus(p.peer, p.originId, "read");
+    }
     if (event === "buzz") {
       if (p?.from && p.id) this.emit("buzz", { fromUserId: p.from, buzzId: p.id, expiresAtMs: Date.parse(p.expires) });
       return;
@@ -308,6 +371,7 @@ export class ChatCore extends EventEmitter {
     }
     const { msg, added } = this.messages.upsert({ peer: p.from, originId: p.originId, stanzaId: p.id, dir: "in", body: p.body, ts, status: "delivered", ...extra }, this.now());
     if (added) {
+      this.addUnread(p.from, p.originId);
       this.emit("message", { ...msg });
       this.emit("incoming-message", { peer: p.from }); // chỉ tin đến trực tiếp (không phải đồng bộ lịch sử) → có thể bật cửa sổ chat
     }
@@ -417,23 +481,83 @@ export class ChatCore extends EventEmitter {
       const { data, error } = await this.sb.rpc("yc_history", { p_after_ts: after, p_after_id: afterId, p_limit: 500 });
       if (error) throw new Error(error.message);
       const toAck = [];
+      const touched = new Set();
       for (const r of data) {
         const out = r.sender_id === this.me.userId;
         const peer = out ? r.recipient_id : r.sender_id;
         const { msg, added } = this.messages.upsert({
           peer, originId: r.origin_id, stanzaId: r.id, dir: out ? "out" : "in", body: r.body, ts: Date.parse(r.ts),
-          status: out ? (r.delivered ? "delivered" : "stored") : "delivered", ...messageExtra(r.kind, r.style, r.image),
+          status: out ? (r.read ? "read" : r.delivered ? "delivered" : "stored") : "delivered", ...messageExtra(r.kind, r.style, r.image),
         }, this.now());
         if (added && msg) this.emit("message", { ...msg });
+        else if (out && r.read && msg) this.emit("message-status", { ...msg });
+        if (!out && msg) {
+          const set = this.unread.get(peer) ?? new Set();
+          const had = set.has(r.origin_id);
+          if (r.read || this.readQueue.has(r.id)) set.delete(r.origin_id); else set.add(r.origin_id);
+          if (set.size) this.unread.set(peer, set); else this.unread.delete(peer);
+          if (had !== set.has(r.origin_id)) touched.add(peer);
+        }
         if (!out && !r.delivered) toAck.push(r.id);
       }
       this.ackDelivered(toAck);
+      if (touched.size) this.emit("contacts", this.contactsView());
       if (data.length < 500) break;
       after = data.at(-1).ts; afterId = data.at(-1).id;
     }
     this.emit("history-synced");
   }
-  sweepExpired() { const n = this.messages.sweep(this.now()); if (n) this.emit("messages-expired", n); return n; }
+  sweepExpired() {
+    const n = this.messages.sweep(this.now());
+    if (n) {
+      for (const [peer, set] of this.unread) {
+        for (const oid of set) if (!this.messages.find(peer, oid)) set.delete(oid);
+        if (!set.size) this.unread.delete(peer);
+      }
+      this.emit("messages-expired", n);
+      this.emit("contacts", this.contactsView());
+    }
+    return n;
+  }
+
+  // ------------------------------------------------------------- Đã xem / chưa đọc
+  addUnread(peer, originId) {
+    const set = this.unread.get(peer) ?? new Set();
+    set.add(originId); this.unread.set(peer, set);
+    this.emitUnread(peer);
+  }
+  emitUnread(peer) {
+    if (!this.unread.get(peer)?.size) this.unread.delete(peer);
+    this.emit("contacts", this.contactsView());
+  }
+  /** Số tin chưa xem từ một người bạn. */
+  unreadCount(peer) { return this.unread.get(peer)?.size ?? 0; }
+  /**
+   * Cửa sổ chat đang hiển thị và được focus → các tin đến đã được xem: bỏ in đậm nick trong danh bạ và báo "đã xem"
+   * cho người gửi. Đang Ẩn: server ghi nhận đã đọc (đồng bộ các máy của mình) nhưng KHÔNG báo cho người gửi.
+   */
+  markRead(peer) {
+    const set = this.unread.get(peer);
+    if (!set?.size) return 0;
+    const ids = [];
+    for (const oid of set) { const m = this.messages.find(peer, oid); if (m?.stanzaId) ids.push(m.stanzaId); }
+    this.unread.delete(peer);
+    this.emit("contacts", this.contactsView());
+    for (const id of ids) this.readQueue.add(id);
+    this.flushReads().catch(() => {});
+    return ids.length;
+  }
+  async flushReads() {
+    if (!this.sb || !this.online || !this.readQueue.size) return;
+    const ids = [...this.readQueue];
+    const hidden = this.mode === "invisible";
+    for (let i = 0; i < ids.length; i += 500) {
+      const part = ids.slice(i, i + 500);
+      const { error } = await this.sb.rpc("yc_ack_read", { p_ids: part, p_hidden: hidden });
+      if (error) { if (error.message === "UNAUTHENTICATED") this.api("GET", "/v1/me").catch(() => {}); return; }
+      for (const id of part) this.readQueue.delete(id);
+    }
+  }
 
   // ------------------------------------------------------------- Buzz
   async buzz(userId) {

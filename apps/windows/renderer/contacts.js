@@ -42,15 +42,18 @@ function render() {
 }
 
 function contactRow(c) {
+  // Dòng trạng thái hiện ngay sau nick (chữ nghiêng). Không đặt dòng trạng thái mà đang Bận/Vắng mặt → hiện chữ đó.
+  const st = c.statusText || (c.mode === "busy" || c.mode === "away" ? MODE_LABEL[c.mode] : "");
+  const unread = c.unread > 0;
   const row = el("div", {
-    class: `contact ${c.mode}`, tabindex: "0", role: "button", "data-user": c.userId,
-    "aria-label": `${c.nick}, ${MODE_LABEL[c.mode]}${c.statusText ? ", " + c.statusText : ""}. Nhấn Enter để chat.`,
+    class: `contact ${c.mode}${unread ? " unread" : ""}`, tabindex: "0", role: "button", "data-user": c.userId,
+    "aria-label": `${c.nick}, ${MODE_LABEL[c.mode]}${c.statusText ? ", " + c.statusText : ""}${unread ? `, ${c.unread} tin nhắn chưa đọc` : ""}. Nhấn Enter để chat.`,
     ondblclick: () => yc.app("openChat", c.userId),
     onkeydown: (e) => { if (e.key === "Enter") yc.app("openChat", c.userId); },
   },
   avatarImg(c.userId, c.avatarVersion, "small"),
   el("span", { class: `dot ${c.mode}`, title: MODE_LABEL[c.mode], "aria-hidden": "true" }),
-  el("div", { class: "who" }, el("div", { class: "nick", text: c.nick }), c.statusText ? el("div", { class: "st", text: c.statusText }) : null),
+  el("div", { class: "who", title: st ? `${c.nick} - ${st}` : c.nick }, el("span", { class: "nick", text: c.nick }), st ? el("span", { class: "st", text: ` - ${st}` }) : null),
   el("span", { class: "cactions" },
     el("button", { class: "icon-btn", title: "Chat", "aria-label": `Chat với ${c.nick}`, text: "💬", onclick: () => yc.app("openChat", c.userId) }),
     el("button", { class: "icon-btn", title: "Tùy chọn", "aria-label": `Tùy chọn cho ${c.nick}`, text: "⋯", onclick: () => contactPanel(c) })));

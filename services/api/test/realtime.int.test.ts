@@ -121,6 +121,39 @@ describe("tin nhắn 1-1 qua RPC + Realtime", () => {
     const rcpt = await waitFor(() => ra.inbox.find((m) => m.event === "receipt"), 8000, "receipt");
     expect(rcpt!.payload).toMatchObject({ id: sent.id, originId: sent.originId, peer: b.userId });
   });
+
+  it("đã xem: người nhận mở tin → người gửi nhận 'seen'; đang Ẩn thì người gửi KHÔNG bao giờ biết", async () => {
+    const a = await registerUser(t, "alice"), b = await registerUser(t, "bob"), c = await registerUser(t, "carol");
+    await befriend(a, b);
+    const ra = await connect(a), rb = await connect(b), rc = await connect(c);
+    await listenUser(ra, a.userId); await listenUser(rb, b.userId);
+    const send = async (body: string) => (await ra.sb.rpc("yc_send_message", { p_to: b.userId, p_origin_id: randomUUID(), p_body: body })).data;
+    const m1 = await send("xem chưa?");
+    expect((await rc.sb.rpc("yc_ack_read", { p_ids: [m1.id] })).data).toBe(0); // không đánh dấu được tin của người khác
+    expect((await rb.sb.rpc("yc_ack_read", { p_ids: [m1.id] })).data).toBe(1);
+    const seen = await waitFor(() => ra.inbox.find((m) => m.event === "seen"), 8000, "seen");
+    expect(seen!.payload).toMatchObject({ id: m1.id, originId: m1.originId, peer: b.userId });
+    // máy khác của bob được báo để bỏ trạng thái chưa đọc
+    await waitFor(() => rb.inbox.find((m) => m.event === "seen" && m.payload.self === true), 8000, "seen self");
+
+    // Ẩn do client báo (p_hidden) và Ẩn theo nhịp tim: không có 'seen' cho người gửi
+    const m2 = await send("đang ẩn à?");
+    expect((await rb.sb.rpc("yc_ack_read", { p_ids: [m2.id], p_hidden: true })).data).toBe(1);
+    await rb.sb.rpc("yc_heartbeat", { p_mode: "invisible" });
+    const m3 = await send("vẫn ẩn?");
+    expect((await rb.sb.rpc("yc_ack_read", { p_ids: [m3.id] })).data).toBe(1);
+    await sleep(1500);
+    expect(ra.inbox.filter((m) => m.event === "seen").map((m) => m.payload.id)).toEqual([m1.id]);
+    // Lịch sử: người gửi chỉ thấy m1 đã xem; người nhận thấy cả 3 đã đọc (không còn "chưa đọc").
+    const ha = (await ra.sb.rpc("yc_history", {})).data;
+    expect(ha.map((m: any) => m.read)).toEqual([true, false, false]);
+    const hb = (await rb.sb.rpc("yc_history", {})).data;
+    expect(hb.map((m: any) => m.read)).toEqual([true, true, true]);
+    // Sau này hết Ẩn cũng không lộ
+    await rb.sb.rpc("yc_heartbeat", { p_mode: "online" });
+    expect((await rb.sb.rpc("yc_ack_read", { p_ids: [m2.id, m3.id] })).data).toBe(0);
+    expect((await ra.sb.rpc("yc_history", {})).data.map((m: any) => m.read)).toEqual([true, false, false]);
+  });
 });
 
 describe("quyền trên Realtime (RLS realtime.messages)", () => {
