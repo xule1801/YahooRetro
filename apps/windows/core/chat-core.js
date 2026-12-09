@@ -1,10 +1,10 @@
-// Lõi phiên chat — chạy trong main process của Electron hoặc trong Node (test). Không phụ thuộc DOM/Electron.
+// Lõi phiên chat — chạy trong main process của Electron, trong Node (test) hoặc trong WebView của app di động (apps/mobile).
+// Không phụ thuộc DOM/Electron; chỉ dùng API có cả ở Node lẫn trình duyệt (EventEmitter được đóng gói kèm cho bản di động).
 // Kiến trúc (docs/decisions/003-vercel-supabase.md):
 //   REST  → API trên Vercel (tài khoản, danh bạ, Buzz) — Bearer token phiên của app.
 //   Realtime/RPC → Supabase: kênh private "user:<me>" nhận message/receipt/buzz/event;
 //                  kênh "presence:<id>" cho trạng thái (mình track, bạn bè nghe); RPC yc_* gửi tin, lịch sử, nhịp tim.
 import { EventEmitter } from "node:events";
-import { randomUUID } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import { presenceForMode, presenceFromMetas, MessageStore, assertSecureEndpoint } from "./model.js";
 import { imageInfo, cleanStyle, Media, CallSignal } from "../renderer/vendor/contracts.js";
@@ -19,7 +19,14 @@ const PRESENCE_WINDOW_MS = 30_000;
 const PRESENCE_RETRY_MS = 5_000; // kênh presence bị đóng/lỗi → tạo lại sau chừng này
 const delay = (ms) => new Promise((r) => { const t = setTimeout(r, ms); t.unref?.(); });
 
-const toB64 = (u8) => Buffer.from(u8).toString("base64");
+const randomUUID = () => globalThis.crypto.randomUUID();
+/** Uint8Array → base64 (Node: Buffer; WebView: btoa theo từng khúc để không tràn ngăn xếp). */
+function toB64(u8) {
+  if (typeof Buffer !== "undefined") return Buffer.from(u8).toString("base64");
+  let bin = "";
+  for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
 const dataUrl = (mime, b64) => `data:${mime};base64,${b64}`;
 /** Bộ đệm LRU đơn giản trên Map (thứ tự chèn). */
 function lruSet(map, key, value, max) {

@@ -14,3 +14,10 @@ infra/prod/certs/
 .env.test
 .env.production
 .vercel/
+apps/mobile/www/
+apps/mobile/release/
+*.keystore
+*.jks
+keystore.properties
+apps/mobile/signing/
+apps/mobile/ios/App/CapApp-SPM/symlinks/

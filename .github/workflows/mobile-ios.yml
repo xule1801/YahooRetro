@@ -1,0 +1,55 @@
+# Đóng gói Zahu!Messenger cho iPhone (.ipa CHƯA KÝ) trên máy macOS của GitHub — Windows không build được iOS.
+# Chạy tay: tab Actions → "Bản iPhone (.ipa)" → Run workflow. Tải tệp ở mục Artifacts của lần chạy.
+# Tệp .ipa chưa ký: cài lên iPhone bằng Sideloadly / AltStore (tự ký bằng Apple ID của bạn) — xem docs/mobile.md.
+name: Bản iPhone (.ipa)
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["mobile-v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Cài thư viện
+        run: npm ci --workspace apps/mobile --workspace packages/contracts --include-workspace-root=false
+
+      - name: Dựng giao diện web và đồng bộ sang dự án iOS
+        working-directory: apps/mobile
+        run: |
+          npm run build:web
+          npx cap sync ios
+
+      - name: Build (không ký)
+        working-directory: apps/mobile/ios/App
+        run: |
+          xcodebuild -project App.xcodeproj -scheme App -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+
+      - name: Đóng gói .ipa
+        working-directory: apps/mobile/ios/App
+        run: |
+          VERSION=$(node -p "require('../../package.json').version")
+          mkdir -p Payload out
+          cp -R build/Build/Products/Release-iphoneos/App.app Payload/
+          zip -qry "out/ZahuMessenger-${VERSION}-unsigned.ipa" Payload
+          cd out && shasum -a 256 *.ipa | tee "ZahuMessenger-${VERSION}-unsigned.ipa.sha256"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ZahuMessenger-iphone
+          path: apps/mobile/ios/App/out/*
+          retention-days: 30
